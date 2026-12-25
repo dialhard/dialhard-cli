@@ -2,7 +2,7 @@
 
 var E164_RE = /^\+[1-9]\d{6,14}$/;
 var DTMF_RE = /^[0-9*#A-D]{1,32}$/;
-var SESSION_ID_RE = /^[A-Za-z0-9_-]{8,100}$/;
+var SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{7,99}$/;
 
 function clean(value, maxLen) {
     if (value === null || value === undefined) return "";
@@ -175,7 +175,7 @@ function parseErrorPayload(rawText) {
 
 function buildBrowserDialArgs(phoneNumber) {
     if (!isValidE164(phoneNumber)) return null;
-    return ["dialhard", "link", phoneNumber, "--open", "--json"];
+    return ["dialhard", "link", "--open", "--json", "--", phoneNumber];
 }
 
 function buildCallbackDialArgs(phoneNumber, targetId) {
@@ -185,39 +185,40 @@ function buildCallbackDialArgs(phoneNumber, targetId) {
     return [
         "dialhard",
         "dial",
-        phoneNumber,
         "--mode",
         "callback_phone",
         "--target-id",
         String(Math.floor(tid)),
-        "--json"
+        "--json",
+        "--",
+        phoneNumber
     ];
 }
 
 function buildRateArgs(phoneNumber) {
     if (!isValidE164(phoneNumber)) return null;
-    return ["dialhard", "rate", phoneNumber, "--json"];
+    return ["dialhard", "rate", "--json", "--", phoneNumber];
 }
 
 function buildContactSearchArgs(query) {
     var q = clean(query, 80);
     if (!q || q.length < 2) return null;
-    return ["dialhard", "contacts", "search", q, "--limit", "5", "--json"];
+    return ["dialhard", "contacts", "search", "--limit", "5", "--json", "--", q];
 }
 
 function buildDtmfArgs(sessionId, digits) {
     if (!SESSION_ID_RE.test(String(sessionId || ""))) return null;
     if (!isValidDtmf(digits)) return null;
-    return ["dialhard", "session", "dtmf", String(sessionId), String(digits), "--json"];
+    return ["dialhard", "session", "dtmf", "--json", "--", String(sessionId), String(digits)];
 }
 
 function buildBridgeDestinationArgs(sessionId, phoneNumber) {
     if (!SESSION_ID_RE.test(String(sessionId || ""))) return null;
     if (!isValidE164(phoneNumber)) return null;
-    return ["dialhard", "session", "add", String(sessionId), "--role", "pstn", "--to", phoneNumber, "--json"];
+    return ["dialhard", "session", "add", "--role", "pstn", "--to", phoneNumber, "--json", "--", String(sessionId)];
 }
 
 function buildEndSessionArgs(sessionId) {
     if (!SESSION_ID_RE.test(String(sessionId || ""))) return null;
-    return ["dialhard", "session", "end", String(sessionId), "--json"];
+    return ["dialhard", "session", "end", "--json", "--", String(sessionId)];
 }

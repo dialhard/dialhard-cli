@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -41,7 +42,7 @@ func (a *App) cmdDial(ctx context.Context, opts globalOptions, args []string) er
 	toNumber := pos[0]
 
 	if *openBrowser {
-		c, _, err := a.buildClient(ctx, opts)
+		c, err := a.buildPublicClient(opts)
 		if err != nil {
 			return err
 		}
@@ -57,7 +58,7 @@ func (a *App) cmdDial(ctx context.Context, opts globalOptions, args []string) er
 		if opts.JSON {
 			return a.printJSON(linkRes)
 		}
-		fmt.Fprintf(a.Stdout, "Opened Dialhard dialer for %s: %s\n", linkRes.PhoneNumber, linkRes.DialerURL)
+		fmt.Fprintf(a.Stdout, "Opened Dialhard dialer for %s: %s\n", sanitizeLine(linkRes.PhoneNumber), sanitizeLine(linkRes.DialerURL))
 		return nil
 	}
 
@@ -818,21 +819,59 @@ func (a *App) cmdEvents(ctx context.Context, opts globalOptions, args []string) 
 		fs.SetOutput(io.Discard)
 		name := fs.String("name", "", "Event type (e.g. call.ended)")
 		urlVal := fs.String("url", "", "HTTPS webhook URL")
-		secret := fs.String("secret", "", "Standard Webhooks whsec_... signing secret")
+		secretArg := fs.String("secret", "", "Rejected: pass signing secret via --secret-stdin, --secret-file, or DIALHARD_WEBHOOK_SECRET")
+		secretStdin := fs.Bool("secret-stdin", false, "Read Standard Webhooks whsec_... signing secret from stdin")
+		secretFile := fs.String("secret-file", "", "Read Standard Webhooks whsec_... signing secret from a file")
 		phone := fs.String("phone-number", "", "Optional line filter")
 		ttlMs := fs.Int64("ttl-ms", 0, "Optional TTL in milliseconds")
 		if _, err := parseFlagsInterspersed(fs, args[1:]); err != nil {
 			return err
 		}
-		if *name == "" || *urlVal == "" || *secret == "" {
-			return errors.New("usage: dialhard events subscribe --name EVENT --url HTTPS_URL --secret WHSEC [--phone-number NUM] [--ttl-ms N]")
+		if *secretArg != "" {
+			return errors.New("do not pass webhook signing secrets via --secret argv; use --secret-stdin, --secret-file, DIALHARD_WEBHOOK_SECRET, or the interactive prompt")
 		}
+		if *name == "" || *urlVal == "" {
+			return errors.New("usage: dialhard events subscribe --name EVENT --url HTTPS_URL [--secret-stdin | --secret-file PATH] [--phone-number NUM] [--ttl-ms N]")
+		}
+
+		var secretVal string
+		switch {
+		case *secretStdin:
+			raw, err := io.ReadAll(io.LimitReader(a.Stdin, 4096))
+			if err != nil {
+				return err
+			}
+			secretVal = strings.TrimSpace(string(raw))
+		case *secretFile != "":
+			f, err := os.Open(*secretFile)
+			if err != nil {
+				return fmt.Errorf("read secret file: %w", err)
+			}
+			raw, readErr := io.ReadAll(io.LimitReader(f, 4096))
+			_ = f.Close()
+			if readErr != nil {
+				return fmt.Errorf("read secret file: %w", readErr)
+			}
+			secretVal = strings.TrimSpace(string(raw))
+		case strings.TrimSpace(os.Getenv("DIALHARD_WEBHOOK_SECRET")) != "":
+			secretVal = strings.TrimSpace(os.Getenv("DIALHARD_WEBHOOK_SECRET"))
+		default:
+			var err error
+			secretVal, err = readSecretLine(a.Stdin, a.Stderr, "Enter Standard Webhooks signing secret (whsec_...): ")
+			if err != nil {
+				return err
+			}
+		}
+		if secretVal == "" {
+			return errors.New("webhook signing secret cannot be empty")
+		}
+
 		reqBody := map[string]any{
 			"name": *name,
 			"delivery": map[string]any{
 				"mode":   "webhook",
 				"url":    *urlVal,
-				"secret": *secret,
+				"secret": secretVal,
 			},
 		}
 		if *phone != "" {

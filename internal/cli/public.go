@@ -22,7 +22,7 @@ func (a *App) cmdRate(ctx context.Context, opts globalOptions, args []string) er
 		return errors.New("usage: dialhard rate <ISO|E164> [--from US] [--currency USD]")
 	}
 
-	c, _, err := a.buildClient(ctx, opts)
+	c, err := a.buildPublicClient(opts)
 	if err != nil {
 		return err
 	}
@@ -34,15 +34,17 @@ func (a *App) cmdRate(ctx context.Context, opts globalOptions, args []string) er
 		return a.printJSON(res)
 	}
 	if !res.Supported {
-		fmt.Fprintf(a.Stdout, "Unsupported destination: %s (%s)\n", res.Destination, res.Reason)
+		fmt.Fprintf(a.Stdout, "Unsupported destination: %s (%s)\n", sanitizeLine(res.Destination), sanitizeLine(res.Reason))
 		return nil
 	}
-	fmt.Fprintf(a.Stdout, "%s (%s) — %s [%s, %s]\n", res.Country, res.DialCode, res.RateDisplay, res.RateType, res.Currency)
+	fmt.Fprintf(a.Stdout, "%s (%s) — %s [%s, %s]\n",
+		sanitizeLine(res.Country), sanitizeLine(res.DialCode), sanitizeLine(res.RateDisplay),
+		sanitizeLine(res.RateType), sanitizeLine(res.Currency))
 	if res.NumberType != "" {
-		fmt.Fprintf(a.Stdout, "Number type: %s\n", res.NumberType)
+		fmt.Fprintf(a.Stdout, "Number type: %s\n", sanitizeLine(res.NumberType))
 	}
 	if res.RateCalculatorURL != "" {
-		fmt.Fprintf(a.Stdout, "Calculator:  %s\n", res.RateCalculatorURL)
+		fmt.Fprintf(a.Stdout, "Calculator:  %s\n", sanitizeLine(res.RateCalculatorURL))
 	}
 	return nil
 }
@@ -52,7 +54,7 @@ func (a *App) cmdSupport(ctx context.Context, opts globalOptions, args []string)
 		return errors.New("usage: dialhard support <country|ISO|+prefix>")
 	}
 	destination := strings.Join(args, " ")
-	c, _, err := a.buildClient(ctx, opts)
+	c, err := a.buildPublicClient(opts)
 	if err != nil {
 		return err
 	}
@@ -64,14 +66,16 @@ func (a *App) cmdSupport(ctx context.Context, opts globalOptions, args []string)
 		return a.printJSON(res)
 	}
 	if !res.Callable {
-		fmt.Fprintf(a.Stdout, "Not callable: %s (%s)\n", res.Query, res.Reason)
+		fmt.Fprintf(a.Stdout, "Not callable: %s (%s)\n", sanitizeLine(res.Query), sanitizeLine(res.Reason))
 		return nil
 	}
-	fmt.Fprintf(a.Stdout, "Callable: %s (%s, %s) — %s\n", deref(res.Country), deref(res.ISOCode), deref(res.DialCode), res.RateDisplay)
+	fmt.Fprintf(a.Stdout, "Callable: %s (%s, %s) — %s\n",
+		sanitizeLine(deref(res.Country)), sanitizeLine(deref(res.ISOCode)),
+		sanitizeLine(deref(res.DialCode)), sanitizeLine(res.RateDisplay))
 	if len(res.MatchingCountries) > 1 {
 		names := make([]string, 0, len(res.MatchingCountries))
 		for _, m := range res.MatchingCountries {
-			names = append(names, fmt.Sprintf("%s (%s)", m.Country, m.ISOCode))
+			names = append(names, fmt.Sprintf("%s (%s)", sanitizeLine(m.Country), sanitizeLine(m.ISOCode)))
 		}
 		fmt.Fprintf(a.Stdout, "Also matches: %s\n", strings.Join(names, ", "))
 	}
@@ -90,7 +94,7 @@ func (a *App) cmdLink(ctx context.Context, opts globalOptions, args []string) er
 		return errors.New("usage: dialhard link <+E164> [--open]")
 	}
 
-	c, _, err := a.buildClient(ctx, opts)
+	c, err := a.buildPublicClient(opts)
 	if err != nil {
 		return err
 	}
@@ -106,7 +110,7 @@ func (a *App) cmdLink(ctx context.Context, opts globalOptions, args []string) er
 	if opts.JSON {
 		return a.printJSON(res)
 	}
-	fmt.Fprintln(a.Stdout, res.DialerURL)
+	fmt.Fprintln(a.Stdout, sanitizeLine(res.DialerURL))
 	return nil
 }
 
@@ -122,7 +126,7 @@ func (a *App) cmdKB(ctx context.Context, opts globalOptions, args []string) erro
 		return errors.New("usage: dialhard kb <query> [--max 5]")
 	}
 
-	c, _, err := a.buildClient(ctx, opts)
+	c, err := a.buildPublicClient(opts)
 	if err != nil {
 		return err
 	}
@@ -134,15 +138,15 @@ func (a *App) cmdKB(ctx context.Context, opts globalOptions, args []string) erro
 		return a.printJSON(res)
 	}
 	if res.ResultCount == 0 {
-		fmt.Fprintf(a.Stdout, "No knowledge base snippets matched %q.\n", res.Query)
+		fmt.Fprintf(a.Stdout, "No knowledge base snippets matched %q.\n", sanitizeLine(res.Query))
 		return nil
 	}
 	for i := 0; i < res.ResultCount; i++ {
 		src := ""
 		if i < len(res.Sources) {
-			src = res.Sources[i]
+			src = sanitizeLine(res.Sources[i])
 		}
-		fmt.Fprintf(a.Stdout, "[%d] %s\n%s\n\n", i+1, src, strings.TrimSpace(res.Results[i]))
+		fmt.Fprintf(a.Stdout, "[%d] %s\n%s\n\n", i+1, src, sanitizeMultiline(res.Results[i]))
 	}
 	return nil
 }

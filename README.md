@@ -189,7 +189,7 @@ dialhard lifecycle export +14155550191
 
 # Session events
 dialhard events list
-dialhard events subscribe --name call.ended --url https://hooks.example.com/dh --secret whsec_...
+printf '%s\n' "$WEBHOOK_SECRET" | dialhard events subscribe --name call.ended --url https://hooks.example.com/dh --secret-stdin
 dialhard events unsubscribe --id sub_123
 ```
 

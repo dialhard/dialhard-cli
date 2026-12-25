@@ -60,7 +60,11 @@ type Client struct {
 	UserAgent    string
 }
 
-// New constructs a direct Dialhard REST client.
+func noRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// New constructs a direct Dialhard REST client with redirects disabled.
 func New(baseURL, ratesBaseURL, token string) *Client {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = config.DefaultBaseURL
@@ -72,7 +76,7 @@ func New(baseURL, ratesBaseURL, token string) *Client {
 		BaseURL:      strings.TrimRight(baseURL, "/"),
 		RatesBaseURL: strings.TrimRight(ratesBaseURL, "/"),
 		Token:        strings.TrimSpace(token),
-		HTTPClient:   &http.Client{},
+		HTTPClient:   &http.Client{CheckRedirect: noRedirect},
 		UserAgent:    version.UserAgent(),
 	}
 }
@@ -411,7 +415,11 @@ func (c *Client) GetDialerLink(phoneNumber string) (*DialerLinkResult, error) {
 			Message: "phone_number must be a valid E.164 phone number (e.g. '+81312345678') with no spaces or extra parameters.",
 		}
 	}
-	u, err := url.Parse(c.BaseURL + "/calls")
+	baseURL, err := config.ValidateBaseURL(c.BaseURL)
+	if err != nil {
+		return nil, &APIError{Status: 400, Code: "invalid_base_url", Message: err.Error()}
+	}
+	u, err := url.Parse(baseURL + "/calls")
 	if err != nil {
 		return nil, err
 	}
@@ -457,10 +465,15 @@ func (c *Client) SearchKB(ctx context.Context, query string, maxResults int) (*K
 		return nil, err
 	}
 
+	baseURL, err := config.ValidateBaseURL(c.BaseURL)
+	if err != nil {
+		return nil, &APIError{Status: 400, Code: "invalid_base_url", Message: err.Error()}
+	}
+
 	reqCtx, cancel := context.WithTimeout(ctx, publicTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, c.BaseURL+"/api/mcp/v1/product_knowledge", bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+"/api/mcp/v1/product_knowledge", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -654,6 +667,11 @@ func (c *Client) doAuthenticated(ctx context.Context, method, path string, body 
 }
 
 func (c *Client) sendAuthenticatedOnce(ctx context.Context, method, path string, body []byte, timeout time.Duration) ([]byte, int, http.Header, error) {
+	baseURL, err := config.ValidateBaseURL(c.BaseURL)
+	if err != nil {
+		return nil, 0, nil, &APIError{Status: 400, Code: "invalid_base_url", Message: err.Error()}
+	}
+
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -661,7 +679,7 @@ func (c *Client) sendAuthenticatedOnce(ctx context.Context, method, path string,
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(reqCtx, method, c.BaseURL+path, reader)
+	req, err := http.NewRequestWithContext(reqCtx, method, baseURL+path, reader)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -686,7 +704,11 @@ func (c *Client) sendAuthenticatedOnce(ctx context.Context, method, path string,
 }
 
 func (c *Client) fetchPublicNumberQuote(ctx context.Context, phoneNumber, origin, currency string) (*RateResult, error) {
-	u, err := url.Parse(c.RatesBaseURL + "/v1/rates/quote")
+	ratesBase, err := config.ValidateBaseURL(c.RatesBaseURL)
+	if err != nil {
+		return nil, &APIError{Status: 400, Code: "invalid_rates_url", Message: err.Error()}
+	}
+	u, err := url.Parse(ratesBase + "/v1/rates/quote")
 	if err != nil {
 		return nil, err
 	}
@@ -833,7 +855,11 @@ func (c *Client) fetchPublicNumberQuote(ctx context.Context, phoneNumber, origin
 }
 
 func (c *Client) fetchPublicRates(ctx context.Context, origin, currency string) (*rateCatalogResponse, error) {
-	u, err := url.Parse(c.RatesBaseURL + "/v1/rates")
+	ratesBase, err := config.ValidateBaseURL(c.RatesBaseURL)
+	if err != nil {
+		return nil, &APIError{Status: 400, Code: "invalid_rates_url", Message: err.Error()}
+	}
+	u, err := url.Parse(ratesBase + "/v1/rates")
 	if err != nil {
 		return nil, err
 	}
@@ -885,9 +911,14 @@ func (c *Client) fetchPublicRates(ctx context.Context, origin, currency string) 
 
 func (c *Client) httpClient() *http.Client {
 	if c.HTTPClient != nil {
+		if c.HTTPClient.CheckRedirect == nil {
+			cp := *c.HTTPClient
+			cp.CheckRedirect = noRedirect
+			return &cp
+		}
 		return c.HTTPClient
 	}
-	return http.DefaultClient
+	return &http.Client{CheckRedirect: noRedirect}
 }
 
 func readBounded(r io.Reader, limit int64) ([]byte, error) {

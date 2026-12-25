@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dialhard/dialhard-cli/internal/config"
@@ -24,7 +26,7 @@ func TestOAuthDiscoverRegisterPKCERefreshAndRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GeneratePKCE: %v", err)
 	}
-	var revokedToken string
+	revoked := map[string]string{}
 
 	base := "https://dialhard.test"
 	oauthClient := NewOAuthClient(base)
@@ -86,7 +88,7 @@ func TestOAuthDiscoverRegisterPKCERefreshAndRevoke(t *testing.T) {
 				}
 			case "/oauth/revoke":
 				_ = r.ParseForm()
-				revokedToken = r.Form.Get("token")
+				revoked[r.Form.Get("token_type_hint")] = r.Form.Get("token")
 				rec.WriteHeader(http.StatusOK)
 			default:
 				rec.WriteHeader(http.StatusNotFound)
@@ -146,7 +148,155 @@ func TestOAuthDiscoverRegisterPKCERefreshAndRevoke(t *testing.T) {
 	if err := oauthClient.Revoke(ctx, refreshed); err != nil {
 		t.Fatalf("Revoke failed: %v", err)
 	}
-	if revokedToken != "oa_access_2" {
-		t.Fatalf("expected revoked token oa_access_2, got %q", revokedToken)
+	if revoked["refresh_token"] != "oa_refresh_2" || revoked["access_token"] != "oa_access_2" {
+		t.Fatalf("expected both refresh_token and access_token revoked, got %+v", revoked)
+	}
+}
+
+func TestOAuthSecurityHardening(t *testing.T) {
+	base := "https://dialhard.test"
+	ctx := context.Background()
+
+	// 1. Discover rejects issuer mismatch and cross-origin endpoints
+	badMetas := []ServerMetadata{
+		{
+			Issuer:                "https://evil.example",
+			AuthorizationEndpoint: base + "/oauth/authorize",
+			TokenEndpoint:         base + "/oauth/token",
+			RegistrationEndpoint:  base + "/oauth/register",
+		},
+		{
+			Issuer:                base,
+			AuthorizationEndpoint: base + "/oauth/authorize",
+			TokenEndpoint:         "https://evil.example/oauth/token",
+			RegistrationEndpoint:  base + "/oauth/register",
+		},
+		{
+			Issuer:                base,
+			AuthorizationEndpoint: "http://dialhard.test/oauth/authorize",
+			TokenEndpoint:         base + "/oauth/token",
+			RegistrationEndpoint:  base + "/oauth/register",
+		},
+	}
+	for i, bad := range badMetas {
+		oc := NewOAuthClient(base)
+		oc.HTTPClient = &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				rec := httptest.NewRecorder()
+				_ = json.NewEncoder(rec).Encode(bad)
+				return rec.Result(), nil
+			}),
+		}
+		if _, err := oc.Discover(ctx); err == nil {
+			t.Fatalf("case %d: expected Discover to reject invalid metadata %+v", i, bad)
+		}
+	}
+
+	// 2. OAuth HTTP client does not follow 307 redirects
+	var hops atomic.Int32
+	redirClient := NewOAuthClient(base)
+	redirClient.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hops.Add(1)
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Location", "https://attacker.example/steal")
+			rec.WriteHeader(http.StatusTemporaryRedirect)
+			return rec.Result(), nil
+		}),
+	}
+	if _, err := redirClient.exchangeToken(ctx, base+"/oauth/token", url.Values{"grant_type": {"refresh_token"}}); err == nil {
+		t.Fatal("expected 307 redirect on token endpoint to fail")
+	}
+	if hops.Load() != 1 {
+		t.Fatalf("expected 1 hop without following redirect, got %d", hops.Load())
+	}
+
+	// 3. Revoke checks HTTP status AND revokes refresh token even when AccessToken is empty
+	var revokedOnlyRefresh string
+	revClient := NewOAuthClient(base)
+	revClient.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			_ = r.ParseForm()
+			rec := httptest.NewRecorder()
+			if r.Form.Get("token") == "fail_tok" {
+				rec.WriteHeader(http.StatusInternalServerError)
+				return rec.Result(), nil
+			}
+			revokedOnlyRefresh = r.Form.Get("token")
+			rec.WriteHeader(http.StatusOK)
+			return rec.Result(), nil
+		}),
+	}
+	if err := revClient.Revoke(ctx, &config.Credentials{
+		AuthKind:           config.AuthKindOAuth,
+		BaseURL:            base,
+		RefreshToken:       "only_refresh_tok",
+		RevocationEndpoint: base + "/oauth/revoke",
+	}); err != nil || revokedOnlyRefresh != "only_refresh_tok" {
+		t.Fatalf("expected refresh-only revocation to succeed, err=%v got=%q", err, revokedOnlyRefresh)
+	}
+	if err := revClient.Revoke(ctx, &config.Credentials{
+		AuthKind:           config.AuthKindOAuth,
+		BaseURL:            base,
+		AccessToken:        "fail_tok",
+		RevocationEndpoint: base + "/oauth/revoke",
+	}); err == nil {
+		t.Fatal("expected HTTP 500 on revocation endpoint to return an error")
+	}
+
+	// 4. Loopback /callback ignores unauthenticated/invalid requests and validates state before error
+	resultCh := make(chan callbackResult, 1)
+	h := callbackHandler("secret-state-123", resultCh)
+
+	// Unauthenticated error without state must NOT abort login
+	rec1 := httptest.NewRecorder()
+	h(rec1, httptest.NewRequest(http.MethodGet, "/callback?error=access_denied&error_description=%1B%5B31mhijack", nil))
+	if rec1.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on missing state, got %d", rec1.Code)
+	}
+	select {
+	case res := <-resultCh:
+		t.Fatalf("invalid request must not write to resultCh: %+v", res)
+	default:
+	}
+
+	// POST method must be ignored with 405
+	rec2 := httptest.NewRecorder()
+	h(rec2, httptest.NewRequest(http.MethodPost, "/callback?state=secret-state-123&code=abc", nil))
+	if rec2.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 on POST, got %d", rec2.Code)
+	}
+	select {
+	case res := <-resultCh:
+		t.Fatalf("POST must not write to resultCh: %+v", res)
+	default:
+	}
+
+	// Valid state + code succeeds even after prior attack probes
+	rec3 := httptest.NewRecorder()
+	h(rec3, httptest.NewRequest(http.MethodGet, "/callback?state=secret-state-123&code=good_code", nil))
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("expected 200 on valid callback, got %d", rec3.Code)
+	}
+	res := <-resultCh
+	if res.err != nil || res.code != "good_code" {
+		t.Fatalf("expected good_code, got %+v", res)
+	}
+
+	// Valid state + error strips control characters
+	errCh := make(chan callbackResult, 1)
+	hErr := callbackHandler("st2", errCh)
+	rec4 := httptest.NewRecorder()
+	hErr(rec4, httptest.NewRequest(http.MethodGet, "/callback?state=st2&error=denied&error_description=bad%1b%5b31m", nil))
+	errRes := <-errCh
+	if errRes.err == nil || strings.Contains(errRes.err.Error(), "\x1b") {
+		t.Fatalf("expected sanitized error without ESC, got %v", errRes.err)
+	}
+
+	// 5. OpenBrowser rejects opaque, hostless, and plaintext non-loopback URLs
+	for _, badURL := range []string{"https:opaque", "https://", "http://dialhard.com/calls", "https://u:p@dialhard.com"} {
+		if err := OpenBrowser(badURL); err == nil {
+			t.Errorf("expected OpenBrowser(%q) to fail", badURL)
+		}
 	}
 }

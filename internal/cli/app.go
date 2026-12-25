@@ -180,21 +180,37 @@ func extractGlobalFlags(args []string) (globalOptions, []string, error) {
 		case arg == "--help" || arg == "-h":
 			opts.Help = true
 		case arg == "--base-url":
-			if i+1 >= len(args) {
-				return opts, nil, errors.New("--base-url requires a value")
+			if len(rest) == 0 {
+				if i+1 >= len(args) {
+					return opts, nil, errors.New("--base-url requires a value")
+				}
+				i++
+				opts.BaseURL = args[i]
+			} else {
+				rest = append(rest, arg)
 			}
-			i++
-			opts.BaseURL = args[i]
 		case strings.HasPrefix(arg, "--base-url="):
-			opts.BaseURL = strings.TrimPrefix(arg, "--base-url=")
-		case arg == "--rates-url":
-			if i+1 >= len(args) {
-				return opts, nil, errors.New("--rates-url requires a value")
+			if len(rest) == 0 {
+				opts.BaseURL = strings.TrimPrefix(arg, "--base-url=")
+			} else {
+				rest = append(rest, arg)
 			}
-			i++
-			opts.RatesURL = args[i]
+		case arg == "--rates-url":
+			if len(rest) == 0 {
+				if i+1 >= len(args) {
+					return opts, nil, errors.New("--rates-url requires a value")
+				}
+				i++
+				opts.RatesURL = args[i]
+			} else {
+				rest = append(rest, arg)
+			}
 		case strings.HasPrefix(arg, "--rates-url="):
-			opts.RatesURL = strings.TrimPrefix(arg, "--rates-url=")
+			if len(rest) == 0 {
+				opts.RatesURL = strings.TrimPrefix(arg, "--rates-url=")
+			} else {
+				rest = append(rest, arg)
+			}
 		default:
 			rest = append(rest, arg)
 		}
@@ -214,17 +230,60 @@ func hasHelpFlag(args []string) bool {
 	return false
 }
 
+// buildPublicClient constructs a zero-auth client without loading or refreshing stored credentials.
+func (a *App) buildPublicClient(opts globalOptions) (*client.Client, error) {
+	baseURL, err := config.ValidateBaseURL(config.ResolveBaseURL(opts.BaseURL, nil))
+	if err != nil {
+		return nil, fmt.Errorf("invalid base URL: %w", err)
+	}
+	ratesURL, err := config.ValidateBaseURL(config.ResolveRatesURL(opts.RatesURL))
+	if err != nil {
+		return nil, fmt.Errorf("invalid rates URL: %w", err)
+	}
+	factory := a.NewClient
+	if factory == nil {
+		factory = client.New
+	}
+	return factory(baseURL, ratesURL, ""), nil
+}
+
 func (a *App) buildClient(ctx context.Context, opts globalOptions) (*client.Client, *config.Credentials, error) {
+	ratesURL, err := config.ValidateBaseURL(config.ResolveRatesURL(opts.RatesURL))
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid rates URL: %w", err)
+	}
+
+	envToken := strings.TrimSpace(os.Getenv("DIALHARD_TOKEN"))
+	if envToken != "" {
+		// Never inherit a previously stored credentials.json BaseURL when using DIALHARD_TOKEN.
+		baseURL, err := config.ValidateBaseURL(config.ResolveBaseURL(opts.BaseURL, nil))
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid base URL: %w", err)
+		}
+		factory := a.NewClient
+		if factory == nil {
+			factory = client.New
+		}
+		return factory(baseURL, ratesURL, envToken), &config.Credentials{}, nil
+	}
+
 	creds, err := a.loadCredentials()
 	if err != nil {
 		return nil, nil, err
 	}
-	baseURL := config.ResolveBaseURL(opts.BaseURL, creds)
-	ratesURL := config.ResolveRatesURL(opts.RatesURL)
+	rawBase := config.ResolveBaseURL(opts.BaseURL, creds)
+	baseURL, err := config.ValidateBaseURL(rawBase)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid base URL: %w", err)
+	}
 
-	token := strings.TrimSpace(os.Getenv("DIALHARD_TOKEN"))
-	usingEnvToken := token != ""
-	if !usingEnvToken && creds != nil {
+	var token string
+	originMatches := creds != nil && creds.AccessToken != "" && creds.BaseURL != "" && config.SameOrigin(baseURL, creds.BaseURL)
+	if creds != nil && creds.AccessToken != "" && !originMatches {
+		return nil, nil, fmt.Errorf("refusing to send stored credentials for %s to different origin %s (set DIALHARD_TOKEN or re-authenticate for this host)", sanitizeLine(creds.BaseURL), sanitizeLine(baseURL))
+	}
+
+	if originMatches {
 		if creds.AuthKind == config.AuthKindOAuth && creds.IsExpired(time.Now().UTC()) && creds.RefreshToken != "" {
 			if refreshed, refErr := a.refreshCredentials(ctx, baseURL, creds); refErr == nil {
 				creds = refreshed
@@ -239,7 +298,7 @@ func (a *App) buildClient(ctx context.Context, opts globalOptions) (*client.Clie
 	}
 	c := factory(baseURL, ratesURL, token)
 
-	if !usingEnvToken && creds != nil && creds.AuthKind == config.AuthKindOAuth && creds.RefreshToken != "" {
+	if originMatches && creds.AuthKind == config.AuthKindOAuth && creds.RefreshToken != "" {
 		currentCreds := creds
 		c.Refresher = func(rctx context.Context) (string, error) {
 			updated, refErr := a.refreshCredentials(rctx, baseURL, currentCreds)
@@ -307,7 +366,7 @@ func (a *App) fail(asJSON bool, err error) int {
 		_ = enc.Encode(payload)
 		return 1
 	}
-	fmt.Fprintf(a.Stderr, "error: %s\n", err.Error())
+	fmt.Fprintf(a.Stderr, "error: %s\n", sanitizeLine(err.Error()))
 	return 1
 }
 
@@ -351,7 +410,7 @@ Domain commands:
   automations <action>    Manage post-call automations
   events <action>         List, subscribe, unsubscribe session events
 
-Global flags:
+Global flags (pass --base-url and --rates-url before the subcommand):
   --json                  Print machine-readable JSON output
   --base-url <url>        Override Dialhard API base URL (default: https://dialhard.com)
   --rates-url <url>       Override public rates API base URL (default: https://embed.dialhard.com)
@@ -480,7 +539,7 @@ Prefix with string: to force string typing (e.g. --arg digits=string:1234).
 	case "events":
 		fmt.Fprint(a.Stdout, `Usage:
   dialhard events list
-  dialhard events subscribe --name EVENT --url HTTPS_URL --secret WHSEC [--phone-number NUM] [--ttl-ms N]
+  dialhard events subscribe --name EVENT --url HTTPS_URL [--secret-stdin | --secret-file PATH] [--phone-number NUM] [--ttl-ms N]
   dialhard events unsubscribe [--id SUB_ID | --name EVENT --url HTTPS_URL [--phone-number NUM]]
   dialhard events subscriptions [--arg key=value ...] [--json '{...}']
 `)

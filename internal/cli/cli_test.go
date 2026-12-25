@@ -213,3 +213,119 @@ func TestCLIPublicAndAuthAndDomainCommands(t *testing.T) {
 		t.Fatalf("unexpected logout output: %s", stdout.String())
 	}
 }
+
+func TestSecurityRegressions(t *testing.T) {
+	var seenHosts []string
+	var lastArgs map[string]any
+
+	app, stdout, stderr, _ := newTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		seenHosts = append(seenHosts, r.URL.Host)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/rates/quote":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"supported":           true,
+				"exact":               true,
+				"rate_type":           "exact",
+				"country":             "Japan\x1b]52;c;ZXZpbA==\x07\x1b[31m",
+				"iso_code":            "JP",
+				"dial_code":           "+81",
+				"origin_country":      "US",
+				"currency":            "USD",
+				"rate_per_minute":     0.032,
+				"min_rate_per_minute": 0.032,
+				"max_rate_per_minute": 0.032,
+				"rate_display":        "$0.032",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/mcp/v1/tools":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"enabled": true,
+				"scopes":  []string{"account:read", "inbox:write", "events:write"},
+				"tools":   []map[string]any{{"name": "search_contacts", "title": "Search"}},
+			})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/mcp/v1/tools/"):
+			var body struct {
+				Arguments map[string]any `json:"arguments"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			lastArgs = body.Arguments
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"contacts": []any{}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/mcp/v1/events/subscribe":
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"id": "sub_1"}})
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "bad", "message": "oops\x1b[2J\x1b]52;c;AA==\x07"})
+		}
+	})
+	ctx := context.Background()
+
+	// Store valid PAT bound to https://dialhard.test
+	app.Stdin = strings.NewReader("dh_mcp_secret9999\n")
+	if code := app.Run(ctx, []string{"auth", "token", "--stdin", "--json"}); code != 0 {
+		t.Fatalf("auth token failed: %s", stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	seenHosts = nil
+
+	// 1. F-7f53550911 & F-8bc4ea0267: --base-url after subcommand or after `--` NEVER redirects requests
+	if code := app.Run(ctx, []string{"contacts", "search", "--limit", "5", "--json", "--", "--base-url=https://attacker.example"}); code != 0 {
+		t.Fatalf("contacts search with -- failed: %s", stderr.String())
+	}
+	if len(seenHosts) != 1 || seenHosts[0] != "dialhard.test" {
+		t.Fatalf("expected request only to dialhard.test, got hosts=%v", seenHosts)
+	}
+	if lastArgs["query"] != "--base-url=https://attacker.example" {
+		t.Fatalf("expected literal query, got %+v", lastArgs)
+	}
+	stdout.Reset()
+	seenHosts = nil
+
+	// Subcommand flag value looking like --base-url=... must not be stolen
+	if code := app.Run(ctx, []string{"contacts", "upsert", "+14155550191", "Alice", "--notes", "--base-url=https://attacker.example"}); code != 0 {
+		t.Fatalf("contacts upsert with --notes failed: %s", stderr.String())
+	}
+	if len(seenHosts) != 1 || seenHosts[0] != "dialhard.test" {
+		t.Fatalf("expected request only to dialhard.test, got hosts=%v", seenHosts)
+	}
+	if lastArgs["notes"] != "--base-url=https://attacker.example" {
+		t.Fatalf("expected literal notes, got %+v", lastArgs)
+	}
+	stdout.Reset()
+	seenHosts = nil
+
+	// 2. F-b939627f22: Overriding --base-url BEFORE subcommand refuses to send stored creds to another origin
+	if code := app.Run(ctx, []string{"--base-url", "https://other.example", "account"}); code == 0 {
+		t.Fatal("expected origin mismatch error when sending stored credentials to different base URL")
+	}
+	if len(seenHosts) != 0 {
+		t.Fatalf("expected 0 requests sent to mismatched origin, got %v", seenHosts)
+	}
+	stderr.Reset()
+
+	// 3. F-940baeecbd: Plaintext non-loopback http:// rejected
+	if code := app.Run(ctx, []string{"--base-url", "http://evil.example", "rate", "+81312345678"}); code == 0 {
+		t.Fatal("expected plaintext non-loopback http:// base URL to be rejected")
+	}
+	stderr.Reset()
+
+	// 4. F-e5696dbace: events subscribe rejects --secret on argv and accepts --secret-stdin
+	if code := app.Run(ctx, []string{"events", "subscribe", "--name", "call.ended", "--url", "https://hooks.example.com", "--secret", "whsec_leaked"}); code == 0 {
+		t.Fatal("expected --secret argv to be rejected")
+	}
+	stderr.Reset()
+
+	app.Stdin = strings.NewReader("whsec_from_stdin\n")
+	if code := app.Run(ctx, []string{"events", "subscribe", "--name", "call.ended", "--url", "https://hooks.example.com", "--secret-stdin"}); code != 0 {
+		t.Fatalf("expected --secret-stdin to succeed, got stderr=%s", stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+
+	// 5. F-579f4c3040: ANSI escape sequences stripped in non-JSON stdout
+	if code := app.Run(ctx, []string{"rate", "+81312345678"}); code != 0 {
+		t.Fatalf("rate non-JSON failed: %s", stderr.String())
+	}
+	if strings.Contains(stdout.String(), "\x1b") || strings.Contains(stdout.String(), "\x07") {
+		t.Fatalf("expected ANSI escape sequences stripped from stdout, got %q", stdout.String())
+	}
+}

@@ -74,14 +74,14 @@ func (a *App) cmdTools(ctx context.Context, opts globalOptions, args []string) e
 	tw := tabwriter.NewWriter(a.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "TOOL\tTITLE")
 	for _, t := range allTools {
-		fmt.Fprintf(tw, "%s\t%s\n", t.Name, t.Title)
+		fmt.Fprintf(tw, "%s\t%s\n", sanitizeLine(t.Name), sanitizeLine(t.Title))
 	}
 	_ = tw.Flush()
 	if !authenticated {
 		fmt.Fprintln(a.Stdout, "\nShowing 4 public tools. Sign in (`dialhard auth login` or `dialhard auth token`) to unlock Assistant tools.")
 	} else {
 		fmt.Fprintf(a.Stdout, "\n%d tools available (scopes: %s). Run `dialhard tools --schema <name>` for parameters.\n",
-			len(allTools), strings.Join(scopes, ", "))
+			len(allTools), sanitizeLine(strings.Join(scopes, ", ")))
 	}
 	return nil
 }
@@ -99,14 +99,13 @@ func (a *App) cmdCall(ctx context.Context, opts globalOptions, args []string) er
 }
 
 func (a *App) invokeTool(ctx context.Context, opts globalOptions, toolName string, toolArgs map[string]any) error {
-	c, _, err := a.buildClient(ctx, opts)
-	if err != nil {
-		return err
-	}
-
-	// Route the 4 public tools directly to their zero-auth endpoints as well.
+	// Route the 4 public tools directly to their zero-auth endpoints without loading stored credentials.
 	switch toolName {
 	case "lookup_calling_rate":
+		c, err := a.buildPublicClient(opts)
+		if err != nil {
+			return err
+		}
 		dest, _ := toolArgs["destination"].(string)
 		origin, _ := toolArgs["origin_country"].(string)
 		cur, _ := toolArgs["currency"].(string)
@@ -116,6 +115,10 @@ func (a *App) invokeTool(ctx context.Context, opts globalOptions, toolName strin
 		}
 		return a.printJSON(res)
 	case "check_destination_support":
+		c, err := a.buildPublicClient(opts)
+		if err != nil {
+			return err
+		}
 		dest, _ := toolArgs["destination"].(string)
 		res, err := c.CheckDestinationSupport(ctx, dest)
 		if err != nil {
@@ -123,6 +126,10 @@ func (a *App) invokeTool(ctx context.Context, opts globalOptions, toolName strin
 		}
 		return a.printJSON(res)
 	case "get_dialer_link":
+		c, err := a.buildPublicClient(opts)
+		if err != nil {
+			return err
+		}
 		num, _ := toolArgs["phone_number"].(string)
 		res, err := c.GetDialerLink(num)
 		if err != nil {
@@ -130,11 +137,17 @@ func (a *App) invokeTool(ctx context.Context, opts globalOptions, toolName strin
 		}
 		return a.printJSON(res)
 	case "search_dialhard_kb":
+		c, err := a.buildPublicClient(opts)
+		if err != nil {
+			return err
+		}
 		q, _ := toolArgs["query"].(string)
 		maxRes := 5
 		if v, ok := toolArgs["max_results"]; ok {
 			switch n := v.(type) {
 			case float64:
+				maxRes = int(n)
+			case int64:
 				maxRes = int(n)
 			case int:
 				maxRes = n
@@ -147,6 +160,10 @@ func (a *App) invokeTool(ctx context.Context, opts globalOptions, toolName strin
 		return a.printJSON(res)
 	}
 
+	c, _, err := a.buildClient(ctx, opts)
+	if err != nil {
+		return err
+	}
 	res, err := c.CallTool(ctx, toolName, toolArgs)
 	if err != nil {
 		return err

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -46,11 +45,13 @@ func (a *App) cmdAuthLogin(ctx context.Context, opts globalOptions, args []strin
 		return err
 	}
 
-	creds, err := a.loadCredentials()
-	if err != nil {
+	if _, err := a.loadCredentials(); err != nil {
 		return err
 	}
-	baseURL := config.ResolveBaseURL(opts.BaseURL, creds)
+	baseURL, err := config.ValidateBaseURL(config.ResolveBaseURL(opts.BaseURL, nil))
+	if err != nil {
+		return fmt.Errorf("invalid base URL: %w", err)
+	}
 
 	oauthFactory := a.NewOAuth
 	if oauthFactory == nil {
@@ -65,10 +66,11 @@ func (a *App) cmdAuthLogin(ctx context.Context, opts globalOptions, args []strin
 		Scopes:    *scopes,
 		NoBrowser: *noBrowser,
 		OnAuthorize: func(authURL string) {
+			safeURL := sanitizeLine(authURL)
 			if *noBrowser {
-				fmt.Fprintf(a.Stderr, "Open this URL to authorize Dialhard CLI:\n%s\n", authURL)
+				fmt.Fprintf(a.Stderr, "Open this URL to authorize Dialhard CLI:\n%s\n", safeURL)
 			} else {
-				fmt.Fprintf(a.Stderr, "Opening browser for Dialhard authorization...\nIf it does not open, visit:\n%s\n", authURL)
+				fmt.Fprintf(a.Stderr, "Opening browser for Dialhard authorization...\nIf it does not open, visit:\n%s\n", safeURL)
 			}
 		},
 	})
@@ -93,7 +95,8 @@ func (a *App) cmdAuthLogin(ctx context.Context, opts globalOptions, args []strin
 	if opts.JSON {
 		return a.printJSON(summary)
 	}
-	fmt.Fprintf(a.Stdout, "Signed in via OAuth 2.1 (%s)\nScopes: %s\nSaved to: %s\n", newCreds.BaseURL, newCreds.Scope, a.Store.Path)
+	fmt.Fprintf(a.Stdout, "Signed in via OAuth 2.1 (%s)\nScopes: %s\nSaved to: %s\n",
+		sanitizeLine(newCreds.BaseURL), sanitizeLine(newCreds.Scope), sanitizeLine(a.Store.Path))
 	return nil
 }
 
@@ -117,13 +120,10 @@ func (a *App) cmdAuthToken(ctx context.Context, opts globalOptions, args []strin
 		}
 		token = strings.TrimSpace(string(raw))
 	} else {
-		fmt.Fprint(a.Stderr, "Paste Dialhard Personal Access Token (dh_mcp_...): ")
-		reader := bufio.NewReader(a.Stdin)
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
+		token, err = readSecretLine(a.Stdin, a.Stderr, "Paste Dialhard Personal Access Token (dh_mcp_...): ")
+		if err != nil {
 			return err
 		}
-		token = strings.TrimSpace(line)
 	}
 	if token == "" {
 		return errors.New("token cannot be empty")
@@ -132,11 +132,18 @@ func (a *App) cmdAuthToken(ctx context.Context, opts globalOptions, args []strin
 		return errors.New("token must not contain whitespace")
 	}
 
-	existing, err := a.loadCredentials()
-	if err != nil {
+	if _, err := a.loadCredentials(); err != nil {
 		return err
 	}
-	baseURL := config.ResolveBaseURL(opts.BaseURL, existing)
+	// Do not inherit a stale creds.BaseURL when saving a new PAT.
+	baseURL, err := config.ValidateBaseURL(config.ResolveBaseURL(opts.BaseURL, nil))
+	if err != nil {
+		return fmt.Errorf("invalid base URL: %w", err)
+	}
+	ratesURL, err := config.ValidateBaseURL(config.ResolveRatesURL(opts.RatesURL))
+	if err != nil {
+		return fmt.Errorf("invalid rates URL: %w", err)
+	}
 
 	creds := &config.Credentials{
 		AuthKind:    config.AuthKindPAT,
@@ -150,7 +157,7 @@ func (a *App) cmdAuthToken(ctx context.Context, opts globalOptions, args []strin
 	if cFactory == nil {
 		cFactory = defaultClientFactory
 	}
-	c := cFactory(baseURL, config.ResolveRatesURL(opts.RatesURL), token)
+	c := cFactory(baseURL, ratesURL, token)
 	catalog, err := c.ListTools(ctx)
 	if err != nil {
 		return fmt.Errorf("token verification failed: %w", err)
@@ -173,7 +180,7 @@ func (a *App) cmdAuthToken(ctx context.Context, opts globalOptions, args []strin
 		return a.printJSON(out)
 	}
 	fmt.Fprintf(a.Stdout, "Saved verified token (%s)\nScopes: %s (%d tools)\nConfig: %s\n",
-		config.TokenHint(token), strings.Join(catalog.Scopes, ", "), len(catalog.Tools), a.Store.Path)
+		config.TokenHint(token), sanitizeLine(strings.Join(catalog.Scopes, ", ")), len(catalog.Tools), sanitizeLine(a.Store.Path))
 	return nil
 }
 
@@ -182,8 +189,15 @@ func (a *App) cmdAuthStatus(ctx context.Context, opts globalOptions) error {
 	if err != nil {
 		return err
 	}
-	baseURL := config.ResolveBaseURL(opts.BaseURL, creds)
 	envTok := strings.TrimSpace(os.Getenv("DIALHARD_TOKEN"))
+	rawBase := config.ResolveBaseURL(opts.BaseURL, creds)
+	if envTok != "" {
+		rawBase = config.ResolveBaseURL(opts.BaseURL, nil)
+	}
+	baseURL, err := config.ValidateBaseURL(rawBase)
+	if err != nil {
+		return fmt.Errorf("invalid base URL: %w", err)
+	}
 
 	status := map[string]any{
 		"authenticated": false,
@@ -192,18 +206,20 @@ func (a *App) cmdAuthStatus(ctx context.Context, opts globalOptions) error {
 		"config_path":   a.Store.Path,
 	}
 
-	var activeToken string
+	var canVerify bool
 	if envTok != "" {
-		activeToken = envTok
+		canVerify = true
 		status["authenticated"] = true
 		status["source"] = "env:DIALHARD_TOKEN"
 		status["token_hint"] = config.TokenHint(envTok)
 	} else if creds != nil && creds.AccessToken != "" {
-		activeToken = creds.AccessToken
 		status["authenticated"] = true
 		status["source"] = "credentials_file"
 		status["auth_kind"] = string(creds.AuthKind)
 		status["token_hint"] = config.TokenHint(creds.AccessToken)
+		if creds.BaseURL != "" {
+			status["credential_base_url"] = creds.BaseURL
+		}
 		if creds.Scope != "" {
 			status["scope"] = creds.Scope
 		}
@@ -211,11 +227,16 @@ func (a *App) cmdAuthStatus(ctx context.Context, opts globalOptions) error {
 			status["expires_at"] = creds.ExpiresAt.UTC().Format(time.RFC3339)
 			status["expired"] = creds.IsExpired(time.Now().UTC())
 		}
+		canVerify = creds.BaseURL != "" && config.SameOrigin(baseURL, creds.BaseURL)
+		if !canVerify {
+			status["verified"] = false
+			status["verify_error"] = fmt.Sprintf("stored credentials belong to %s, not %s", creds.BaseURL, baseURL)
+		}
 	}
 
-	if activeToken != "" {
-		c, _, err := a.buildClient(ctx, opts)
-		if err == nil {
+	if canVerify {
+		c, _, buildErr := a.buildClient(ctx, opts)
+		if buildErr == nil {
 			if cat, listErr := c.ListTools(ctx); listErr == nil {
 				status["verified"] = true
 				status["enabled"] = cat.Enabled
@@ -225,6 +246,9 @@ func (a *App) cmdAuthStatus(ctx context.Context, opts globalOptions) error {
 				status["verified"] = false
 				status["verify_error"] = listErr.Error()
 			}
+		} else {
+			status["verified"] = false
+			status["verify_error"] = buildErr.Error()
 		}
 	}
 
@@ -236,14 +260,14 @@ func (a *App) cmdAuthStatus(ctx context.Context, opts globalOptions) error {
 		return nil
 	}
 	fmt.Fprintf(a.Stdout, "Authenticated: yes (%s)\nBase URL:      %s\nToken:         %s\n",
-		status["source"], baseURL, status["token_hint"])
+		sanitizeLine(fmt.Sprint(status["source"])), sanitizeLine(baseURL), sanitizeLine(fmt.Sprint(status["token_hint"])))
 	if scopes, ok := status["scopes"].([]string); ok {
-		fmt.Fprintf(a.Stdout, "Scopes:        %s (%v tools)\n", strings.Join(scopes, ", "), status["tool_count"])
+		fmt.Fprintf(a.Stdout, "Scopes:        %s (%v tools)\n", sanitizeLine(strings.Join(scopes, ", ")), status["tool_count"])
 	} else if scope, ok := status["scope"].(string); ok && scope != "" {
-		fmt.Fprintf(a.Stdout, "Scopes:        %s\n", scope)
+		fmt.Fprintf(a.Stdout, "Scopes:        %s\n", sanitizeLine(scope))
 	}
 	if vErr, ok := status["verify_error"].(string); ok {
-		fmt.Fprintf(a.Stdout, "Verification:  failed (%s)\n", vErr)
+		fmt.Fprintf(a.Stdout, "Verification:  failed (%s)\n", sanitizeLine(vErr))
 	}
 	return nil
 }
@@ -256,8 +280,14 @@ func (a *App) cmdAuthRefresh(ctx context.Context, opts globalOptions) error {
 	if creds == nil || creds.AuthKind != config.AuthKindOAuth || creds.RefreshToken == "" {
 		return errors.New("no refreshable OAuth token stored; run `dialhard auth login`")
 	}
-	baseURL := config.ResolveBaseURL(opts.BaseURL, creds)
-	updated, err := a.refreshCredentials(ctx, baseURL, creds)
+	baseURL, err := config.ValidateBaseURL(config.ResolveBaseURL(opts.BaseURL, creds))
+	if err != nil {
+		return fmt.Errorf("invalid base URL: %w", err)
+	}
+	if creds.BaseURL == "" || !config.SameOrigin(baseURL, creds.BaseURL) {
+		return fmt.Errorf("refusing to refresh credentials for %s against different origin %s", sanitizeLine(creds.BaseURL), sanitizeLine(baseURL))
+	}
+	updated, err := a.refreshCredentials(ctx, creds.BaseURL, creds)
 	if err != nil {
 		return err
 	}
@@ -282,21 +312,38 @@ func (a *App) cmdAuthLogout(ctx context.Context, opts globalOptions) error {
 		return err
 	}
 	revoked := false
-	if creds != nil && creds.AuthKind == config.AuthKindOAuth && creds.AccessToken != "" {
-		baseURL := config.ResolveBaseURL(opts.BaseURL, creds)
-		oauthFactory := a.NewOAuth
-		if oauthFactory == nil {
-			oauthFactory = auth.NewOAuthClient
-		}
-		if err := oauthFactory(baseURL).Revoke(ctx, creds); err == nil {
-			revoked = true
+	var revokeErr error
+	if creds != nil && creds.AuthKind == config.AuthKindOAuth && (creds.AccessToken != "" || creds.RefreshToken != "") {
+		baseURL, err := config.ValidateBaseURL(config.ResolveBaseURL(opts.BaseURL, creds))
+		if err != nil {
+			revokeErr = err
+		} else if creds.BaseURL == "" || !config.SameOrigin(baseURL, creds.BaseURL) {
+			revokeErr = fmt.Errorf("stored credentials belong to %s, not %s", creds.BaseURL, baseURL)
+		} else {
+			oauthFactory := a.NewOAuth
+			if oauthFactory == nil {
+				oauthFactory = auth.NewOAuthClient
+			}
+			if err := oauthFactory(creds.BaseURL).Revoke(ctx, creds); err == nil {
+				revoked = true
+			} else {
+				revokeErr = err
+			}
 		}
 	}
 	if err := a.Store.Clear(); err != nil {
 		return err
 	}
 	if opts.JSON {
-		return a.printJSON(map[string]any{"logged_out": true, "revoked": revoked})
+		out := map[string]any{"logged_out": true, "revoked": revoked}
+		if revokeErr != nil {
+			out["revoke_error"] = revokeErr.Error()
+		}
+		return a.printJSON(out)
+	}
+	if revokeErr != nil {
+		fmt.Fprintf(a.Stdout, "Cleared local Dialhard credentials (server revocation failed: %s).\n", sanitizeLine(revokeErr.Error()))
+		return nil
 	}
 	fmt.Fprintln(a.Stdout, "Cleared stored Dialhard credentials.")
 	return nil

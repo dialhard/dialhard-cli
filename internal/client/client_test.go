@@ -222,3 +222,40 @@ func TestDirectToolCallAutoRefreshAndEvents(t *testing.T) {
 		t.Fatalf("UnsubscribeEvent failed: %v", err)
 	}
 }
+
+func TestClientRejectsRedirectsAndPlaintextNonLoopbackHTTP(t *testing.T) {
+	var hops atomic.Int32
+	hc := mockHTTPClient(func(w http.ResponseWriter, r *http.Request) {
+		hops.Add(1)
+		w.Header().Set("Location", "https://attacker.example/steal")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	})
+
+	c := New("https://dialhard.com", "https://embed.dialhard.com", "dh_mcp_secret1234")
+	c.HTTPClient = hc
+
+	_, err := c.CallTool(context.Background(), "get_account_summary", nil)
+	if err == nil {
+		t.Fatal("expected 307 redirect to fail without following")
+	}
+	if hops.Load() != 1 {
+		t.Fatalf("expected exactly 1 HTTP request (no redirect follow), got %d", hops.Load())
+	}
+
+	// Plaintext non-loopback HTTP must be rejected before any network call.
+	var plainHits atomic.Int32
+	plainClient := New("http://dialhard.example", "http://embed.example", "dh_mcp_secret1234")
+	plainClient.HTTPClient = mockHTTPClient(func(w http.ResponseWriter, r *http.Request) {
+		plainHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	})
+	if _, err := plainClient.CallTool(context.Background(), "get_account_summary", nil); err == nil {
+		t.Fatal("expected plaintext non-loopback HTTP authenticated call to be rejected")
+	}
+	if _, err := plainClient.LookupCallingRate(context.Background(), "JP", "US", "USD"); err == nil {
+		t.Fatal("expected plaintext non-loopback HTTP rates call to be rejected")
+	}
+	if plainHits.Load() != 0 {
+		t.Fatalf("expected 0 requests sent over plaintext non-loopback HTTP, got %d", plainHits.Load())
+	}
+}

@@ -229,14 +229,19 @@ var sess = parseSessionPayload('{"state":{"session_id":"sess_12345678","phase":"
 assert(sess && sess.sessionId === "sess_12345678" && sess.phase === "ringing_human" && sess.toNumber === "+81312345678" && sess.needsBridge === true, "parseSessionPayload parses callback_phone bridge shape");
 
 var bridgeArgs = buildBridgeDestinationArgs("sess_12345678", "+81312345678");
-assert(bridgeArgs && bridgeArgs[1] === "session" && bridgeArgs[2] === "add" && bridgeArgs[6] === "--to" && bridgeArgs[7] === "+81312345678", "buildBridgeDestinationArgs");
+assert(bridgeArgs && bridgeArgs[1] === "session" && bridgeArgs[2] === "add" && bridgeArgs[5] === "--to" && bridgeArgs[6] === "+81312345678" && bridgeArgs[8] === "--" && bridgeArgs[9] === "sess_12345678", "buildBridgeDestinationArgs uses -- terminator");
 
 var cbArgs = buildCallbackDialArgs("+81312345678", 12);
-assert(cbArgs && cbArgs[0] === "dialhard" && cbArgs[5] === "--target-id" && cbArgs[6] === "12", "buildCallbackDialArgs");
+assert(cbArgs && cbArgs[0] === "dialhard" && cbArgs[4] === "--target-id" && cbArgs[5] === "12" && cbArgs[7] === "--" && cbArgs[8] === "+81312345678", "buildCallbackDialArgs uses -- terminator");
 assert(buildBrowserDialArgs("not-e164") === null, "buildBrowserDialArgs rejects bad number");
-assert(buildDtmfArgs("sess_12345678", "123#")[4] === "123#", "buildDtmfArgs");
+var searchArgs = buildContactSearchArgs("--base-url=https://attacker.example");
+assert(searchArgs && searchArgs[searchArgs.length - 2] === "--" && searchArgs[searchArgs.length - 1] === "--base-url=https://attacker.example", "buildContactSearchArgs isolates untrusted query after --");
+var dtmfArgs = buildDtmfArgs("sess_12345678", "123#");
+assert(dtmfArgs && dtmfArgs[4] === "--" && dtmfArgs[5] === "sess_12345678" && dtmfArgs[6] === "123#", "buildDtmfArgs uses -- terminator");
+assert(buildDtmfArgs("-leadingdash", "1") === null, "SESSION_ID_RE rejects leading hyphen");
 assert(buildDtmfArgs("sess_12345678", ";rm -rf /") === null, "buildDtmfArgs rejects injection");
-assert(buildEndSessionArgs("sess_12345678")[3] === "sess_12345678", "buildEndSessionArgs");
+var endArgs = buildEndSessionArgs("sess_12345678");
+assert(endArgs && endArgs[4] === "--" && endArgs[5] === "sess_12345678", "buildEndSessionArgs uses -- terminator");
 `
 	tmpScript := filepath.Join(t.TempDir(), "model_test.js")
 	if err := os.WriteFile(tmpScript, []byte(harness), 0o600); err != nil {

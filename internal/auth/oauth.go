@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -39,18 +40,34 @@ type OAuthClient struct {
 	OpenURL    func(string) error
 }
 
-// NewOAuthClient returns an OAuthClient targeting baseURL.
+func noRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func defaultOAuthHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:       15 * time.Second,
+		CheckRedirect: noRedirect,
+	}
+}
+
+// NewOAuthClient returns an OAuthClient targeting baseURL with redirects disabled.
 func NewOAuthClient(baseURL string) *OAuthClient {
 	return &OAuthClient{
 		BaseURL:    strings.TrimRight(baseURL, "/"),
-		HTTPClient: &http.Client{Timeout: 15 * time.Second},
+		HTTPClient: defaultOAuthHTTPClient(),
 		OpenURL:    OpenBrowser,
 	}
 }
 
-// Discover fetches RFC 8414 server metadata.
+// Discover fetches and strictly validates RFC 8414 server metadata against o.BaseURL.
 func (o *OAuthClient) Discover(ctx context.Context) (*ServerMetadata, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.BaseURL+"/.well-known/oauth-authorization-server", nil)
+	baseURL, err := config.ValidateBaseURL(o.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid OAuth base URL: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/.well-known/oauth-authorization-server", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -74,9 +91,31 @@ func (o *OAuthClient) Discover(ctx context.Context) (*ServerMetadata, error) {
 	if err := json.Unmarshal(body, &meta); err != nil {
 		return nil, fmt.Errorf("parse oauth metadata: %w", err)
 	}
+
+	// RFC 8414 §3.3: issuer must match the base URL used to retrieve metadata.
+	if strings.TrimRight(strings.TrimSpace(meta.Issuer), "/") != baseURL {
+		return nil, fmt.Errorf("oauth discovery issuer %q does not match expected %q", meta.Issuer, baseURL)
+	}
+
 	if meta.AuthorizationEndpoint == "" || meta.TokenEndpoint == "" || meta.RegistrationEndpoint == "" {
 		return nil, errors.New("oauth discovery metadata is missing required endpoints")
 	}
+
+	if meta.AuthorizationEndpoint, err = config.ValidateEndpointForOrigin(meta.AuthorizationEndpoint, baseURL); err != nil {
+		return nil, fmt.Errorf("invalid authorization_endpoint: %w", err)
+	}
+	if meta.TokenEndpoint, err = config.ValidateEndpointForOrigin(meta.TokenEndpoint, baseURL); err != nil {
+		return nil, fmt.Errorf("invalid token_endpoint: %w", err)
+	}
+	if meta.RegistrationEndpoint, err = config.ValidateEndpointForOrigin(meta.RegistrationEndpoint, baseURL); err != nil {
+		return nil, fmt.Errorf("invalid registration_endpoint: %w", err)
+	}
+	if strings.TrimSpace(meta.RevocationEndpoint) != "" {
+		if meta.RevocationEndpoint, err = config.ValidateEndpointForOrigin(meta.RevocationEndpoint, baseURL); err != nil {
+			return nil, fmt.Errorf("invalid revocation_endpoint: %w", err)
+		}
+	}
+
 	return &meta, nil
 }
 
@@ -88,8 +127,62 @@ type LoginOptions struct {
 	Timeout     time.Duration
 }
 
+type callbackResult struct {
+	code string
+	err  error
+}
+
+// callbackHandler validates the loopback OAuth redirect.
+// It checks HTTP method and constant-time state before inspecting error or code,
+// and ignores invalid/unauthenticated requests instead of aborting the listener.
+func callbackHandler(expectedState string, resultCh chan<- callbackResult) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		q := r.URL.Query()
+		gotState := q.Get("state")
+		if len(gotState) == 0 || subtle.ConstantTimeCompare([]byte(gotState), []byte(expectedState)) != 1 {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, "<!doctype html><html><body><h2>Invalid state parameter</h2><p>Please retry login from your terminal.</p></body></html>")
+			return
+		}
+		if errCode := q.Get("error"); errCode != "" {
+			cleanCode := stripControls(errCode, 64)
+			cleanDesc := stripControls(q.Get("error_description"), 200)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, "<!doctype html><html><body><h2>Dialhard authorization declined</h2><p>You can close this tab and return to your terminal.</p></body></html>")
+			select {
+			case resultCh <- callbackResult{err: fmt.Errorf("oauth error %s: %s", cleanCode, cleanDesc)}:
+			default:
+			}
+			return
+		}
+		code := q.Get("code")
+		if code == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<!doctype html><html><body><h2>Dialhard CLI signed in</h2><p>You can close this tab and return to your terminal.</p></body></html>")
+		select {
+		case resultCh <- callbackResult{code: code}:
+		default:
+		}
+	}
+}
+
 // Login runs RFC 7591 dynamic client registration + loopback PKCE S256 authorization flow.
 func (o *OAuthClient) Login(ctx context.Context, opts LoginOptions) (*config.Credentials, error) {
+	baseURL, err := config.ValidateBaseURL(o.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid OAuth base URL: %w", err)
+	}
+	o.BaseURL = baseURL
+
 	meta, err := o.Discover(ctx)
 	if err != nil {
 		return nil, err
@@ -131,52 +224,9 @@ func (o *OAuthClient) Login(ctx context.Context, opts LoginOptions) (*config.Cre
 		return nil, err
 	}
 
-	type cbResult struct {
-		code string
-		err  error
-	}
-	resultCh := make(chan cbResult, 1)
-
+	resultCh := make(chan callbackResult, 1)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if errCode := q.Get("error"); errCode != "" {
-			desc := q.Get("error_description")
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, "<!doctype html><html><body><h2>Dialhard authorization declined</h2><p>You can close this tab and return to your terminal.</p></body></html>")
-			select {
-			case resultCh <- cbResult{err: fmt.Errorf("oauth error %s: %s", errCode, desc)}:
-			default:
-			}
-			return
-		}
-		if q.Get("state") != state {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, "<!doctype html><html><body><h2>Invalid state parameter</h2><p>Please retry login from your terminal.</p></body></html>")
-			select {
-			case resultCh <- cbResult{err: errors.New("oauth state mismatch")}:
-			default:
-			}
-			return
-		}
-		code := q.Get("code")
-		if code == "" {
-			w.WriteHeader(http.StatusBadRequest)
-			select {
-			case resultCh <- cbResult{err: errors.New("missing authorization code")}:
-			default:
-			}
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, "<!doctype html><html><body><h2>Dialhard CLI signed in</h2><p>You can close this tab and return to your terminal.</p></body></html>")
-		select {
-		case resultCh <- cbResult{code: code}:
-		default:
-		}
-	})
+	mux.HandleFunc("/callback", callbackHandler(state, resultCh))
 
 	srv := &http.Server{
 		Handler:           mux,
@@ -231,7 +281,7 @@ func (o *OAuthClient) Login(ctx context.Context, opts LoginOptions) (*config.Cre
 
 	creds := &config.Credentials{
 		AuthKind:           config.AuthKindOAuth,
-		BaseURL:            o.BaseURL,
+		BaseURL:            baseURL,
 		AccessToken:        tok.AccessToken,
 		RefreshToken:       tok.RefreshToken,
 		TokenType:          tok.TokenType,
@@ -251,6 +301,14 @@ func (o *OAuthClient) Refresh(ctx context.Context, creds *config.Credentials) (*
 	if creds == nil || creds.RefreshToken == "" || creds.ClientID == "" {
 		return nil, errors.New("no refreshable OAuth credentials found")
 	}
+	baseURL, err := config.ValidateBaseURL(o.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid OAuth base URL: %w", err)
+	}
+	if creds.BaseURL != "" && !config.SameOrigin(baseURL, creds.BaseURL) {
+		return nil, fmt.Errorf("stored credentials belong to %s and cannot be refreshed against %s", creds.BaseURL, baseURL)
+	}
+
 	tokenEndpoint := creds.TokenEndpoint
 	if tokenEndpoint == "" {
 		meta, err := o.Discover(ctx)
@@ -258,7 +316,13 @@ func (o *OAuthClient) Refresh(ctx context.Context, creds *config.Credentials) (*
 			return nil, err
 		}
 		tokenEndpoint = meta.TokenEndpoint
+	} else {
+		tokenEndpoint, err = config.ValidateEndpointForOrigin(tokenEndpoint, baseURL)
+		if err != nil {
+			return nil, fmt.Errorf("stored token_endpoint rejected: %w", err)
+		}
 	}
+
 	tok, err := o.exchangeToken(ctx, tokenEndpoint, url.Values{
 		"grant_type":    {"refresh_token"},
 		"client_id":     {creds.ClientID},
@@ -285,11 +349,23 @@ func (o *OAuthClient) Refresh(ctx context.Context, creds *config.Credentials) (*
 	return &updated, nil
 }
 
-// Revoke best-effort revokes an OAuth token at the server's revocation endpoint.
+// Revoke revokes stored OAuth refresh and access tokens at the validated revocation endpoint.
+// Returns an error if any revocation call returns a non-2xx HTTP status.
 func (o *OAuthClient) Revoke(ctx context.Context, creds *config.Credentials) error {
-	if creds == nil || creds.AuthKind != config.AuthKindOAuth || creds.AccessToken == "" {
+	if creds == nil || creds.AuthKind != config.AuthKindOAuth {
 		return nil
 	}
+	if creds.RefreshToken == "" && creds.AccessToken == "" {
+		return nil
+	}
+	baseURL, err := config.ValidateBaseURL(o.BaseURL)
+	if err != nil {
+		return fmt.Errorf("invalid OAuth base URL: %w", err)
+	}
+	if creds.BaseURL != "" && !config.SameOrigin(baseURL, creds.BaseURL) {
+		return fmt.Errorf("stored credentials belong to %s and cannot be revoked against %s", creds.BaseURL, baseURL)
+	}
+
 	endpoint := creds.RevocationEndpoint
 	if endpoint == "" {
 		meta, err := o.Discover(ctx)
@@ -297,13 +373,37 @@ func (o *OAuthClient) Revoke(ctx context.Context, creds *config.Credentials) err
 			return err
 		}
 		endpoint = meta.RevocationEndpoint
+	} else {
+		endpoint, err = config.ValidateEndpointForOrigin(endpoint, baseURL)
+		if err != nil {
+			return fmt.Errorf("stored revocation_endpoint rejected: %w", err)
+		}
 	}
 	if endpoint == "" {
-		return nil
+		return errors.New("OAuth server did not advertise a revocation_endpoint")
 	}
-	form := url.Values{"token": {creds.AccessToken}}
-	if creds.ClientID != "" {
-		form.Set("client_id", creds.ClientID)
+
+	var firstErr error
+	if creds.RefreshToken != "" {
+		if err := o.revokeSingle(ctx, endpoint, creds.ClientID, creds.RefreshToken, "refresh_token"); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if creds.AccessToken != "" {
+		if err := o.revokeSingle(ctx, endpoint, creds.ClientID, creds.AccessToken, "access_token"); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (o *OAuthClient) revokeSingle(ctx context.Context, endpoint, clientID, token, hint string) error {
+	form := url.Values{"token": {token}}
+	if hint != "" {
+		form.Set("token_type_hint", hint)
+	}
+	if clientID != "" {
+		form.Set("client_id", clientID)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -317,6 +417,9 @@ func (o *OAuthClient) Revoke(ctx context.Context, creds *config.Credentials) err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("revocation endpoint returned HTTP %d", resp.StatusCode)
+	}
 	return nil
 }
 
@@ -365,7 +468,7 @@ func (o *OAuthClient) registerClient(ctx context.Context, regEndpoint, redirectU
 			ErrorDescription string `json:"error_description"`
 		}
 		_ = json.Unmarshal(raw, &errResp)
-		return "", "", fmt.Errorf("oauth dynamic registration failed (HTTP %d): %s %s", resp.StatusCode, errResp.Error, errResp.ErrorDescription)
+		return "", "", fmt.Errorf("oauth dynamic registration failed (HTTP %d): %s %s", resp.StatusCode, stripControls(errResp.Error, 64), stripControls(errResp.ErrorDescription, 200))
 	}
 
 	var reg struct {
@@ -403,7 +506,7 @@ func (o *OAuthClient) exchangeToken(ctx context.Context, tokenEndpoint string, f
 			ErrorDescription string `json:"error_description"`
 		}
 		_ = json.Unmarshal(raw, &errResp)
-		return nil, fmt.Errorf("token exchange failed (HTTP %d): %s %s", resp.StatusCode, errResp.Error, errResp.ErrorDescription)
+		return nil, fmt.Errorf("token exchange failed (HTTP %d): %s %s", resp.StatusCode, stripControls(errResp.Error, 64), stripControls(errResp.ErrorDescription, 200))
 	}
 	var tok tokenResponse
 	if err := json.Unmarshal(raw, &tok); err != nil || tok.AccessToken == "" {
@@ -432,7 +535,11 @@ func randomURLToken(numBytes int) (string, error) {
 }
 
 func buildAuthorizeURL(endpoint, clientID, redirectURI, scope, state, challenge string) (string, error) {
-	u, err := url.Parse(endpoint)
+	validEP, err := config.ValidateBrowserURL(endpoint)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(validEP)
 	if err != nil {
 		return "", err
 	}
@@ -450,29 +557,34 @@ func buildAuthorizeURL(endpoint, clientID, redirectURI, scope, state, challenge 
 	return u.String(), nil
 }
 
-// OpenBrowser opens an HTTP(S) URL using the platform's default desktop handler.
+// OpenBrowser opens a validated, non-opaque HTTP(S) URL using the platform's desktop handler.
 func OpenBrowser(targetURL string) error {
-	u, err := url.Parse(targetURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		return errors.New("refusing to open non-http(s) URL")
+	safeURL, err := config.ValidateBrowserURL(targetURL)
+	if err != nil {
+		return fmt.Errorf("refusing to open unsafe URL: %w", err)
 	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", targetURL)
+		cmd = exec.Command("open", safeURL)
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL)
+		cmd = exec.Command("explorer.exe", safeURL)
 	default:
-		cmd = exec.Command("xdg-open", targetURL)
+		cmd = exec.Command("xdg-open", safeURL)
 	}
 	return cmd.Start()
 }
 
 func (o *OAuthClient) httpClient() *http.Client {
 	if o.HTTPClient != nil {
+		if o.HTTPClient.CheckRedirect == nil {
+			cp := *o.HTTPClient
+			cp.CheckRedirect = noRedirect
+			return &cp
+		}
 		return o.HTTPClient
 	}
-	return http.DefaultClient
+	return defaultOAuthHTTPClient()
 }
 
 func firstNonEmpty(values ...string) string {
@@ -482,4 +594,21 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func stripControls(s string, maxLen int) string {
+	var b strings.Builder
+	count := 0
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			b.WriteByte(' ')
+		} else {
+			b.WriteRune(r)
+		}
+		count++
+		if maxLen > 0 && count >= maxLen {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
 }

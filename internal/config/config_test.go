@@ -89,3 +89,54 @@ func TestTokenHint(t *testing.T) {
 		t.Fatalf("unexpected short hint: %q", got)
 	}
 }
+
+func TestURLValidationAndOriginBinding(t *testing.T) {
+	validBase := []string{
+		"https://dialhard.com",
+		"https://dialhard.com/",
+		"http://127.0.0.1:3000",
+		"http://localhost:3000",
+		"http://[::1]:3000",
+	}
+	for _, u := range validBase {
+		if _, err := ValidateBaseURL(u); err != nil {
+			t.Errorf("expected valid base URL %q, got %v", u, err)
+		}
+	}
+
+	invalidBase := []string{
+		"",
+		"http://dialhard.com",
+		"http://evil.example",
+		"https:opaque.example",
+		"https://",
+		"https://user:pass@dialhard.com",
+		"https://dialhard.com?foo=bar",
+		"https://dialhard.com#frag",
+		"javascript:alert(1)",
+	}
+	for _, u := range invalidBase {
+		if _, err := ValidateBaseURL(u); err == nil {
+			t.Errorf("expected invalid base URL %q to be rejected", u)
+		}
+	}
+
+	if !SameOrigin("https://dialhard.com", "https://DIALHARD.COM:443/api") {
+		t.Fatal("expected normalized same origin for default HTTPS port")
+	}
+	if SameOrigin("https://dialhard.com", "https://evil.dialhard.com") {
+		t.Fatal("subdomain must not match origin")
+	}
+	if _, err := ValidateEndpointForOrigin("https://evil.example/oauth/token", "https://dialhard.com"); err == nil {
+		t.Fatal("expected cross-origin OAuth endpoint to be rejected")
+	}
+	if _, err := ValidateEndpointForOrigin("https://dialhard.com/oauth/token", "https://dialhard.com"); err != nil {
+		t.Fatalf("expected valid same-origin OAuth endpoint, got %v", err)
+	}
+	if _, err := ValidateBrowserURL("https:foo bar"); err == nil {
+		t.Fatal("expected opaque URL rejected by ValidateBrowserURL")
+	}
+	if _, err := ValidateBrowserURL("https://dialhard.com/calls?phone_number=%2B81312345678"); err != nil {
+		t.Fatalf("expected valid dialer URL accepted by ValidateBrowserURL, got %v", err)
+	}
+}
