@@ -196,6 +196,17 @@ Panel {
         dtmfProc.running = true;
     }
 
+    function bridgeDestination() {
+        if (!activeSession || !activeSession.needsBridge || bridgeProc.running) return;
+        var args = Model.buildBridgeDestinationArgs(activeSession.sessionId, activeSession.toNumber);
+        if (!args) return;
+        actionBusy = true;
+        statusError = false;
+        statusMessage = "Dialing " + activeSession.toNumber + "\u2026";
+        bridgeProc.command = args;
+        bridgeProc.running = true;
+    }
+
     function endActiveSession() {
         if (!activeSession || endProc.running) return;
         var args = Model.buildEndSessionArgs(activeSession.sessionId);
@@ -332,7 +343,9 @@ Panel {
                 if (sess) {
                     root.activeSession = sess;
                     root.statusError = false;
-                    root.statusMessage = "Session active (" + sess.phase + ").";
+                    root.statusMessage = sess.needsBridge
+                        ? "Answer your phone, then click Bridge to connect " + sess.toNumber + "."
+                        : "Session active (" + sess.phase + ").";
                 } else {
                     root.statusError = false;
                     root.statusMessage = "Callback call started.";
@@ -341,6 +354,28 @@ Panel {
                 root.statusError = false;
                 root.statusMessage = "Opened prefilled dialer in browser.";
                 root.close();
+            }
+        }
+    }
+
+    Process {
+        id: bridgeProc
+        stderr: StdioCollector { id: bridgeErr }
+        onExited: function (code) {
+            root.actionBusy = false;
+            if (code === 0 && root.activeSession) {
+                root.activeSession = {
+                    sessionId: root.activeSession.sessionId,
+                    phase: "bridged",
+                    toNumber: root.activeSession.toNumber,
+                    fromNumber: root.activeSession.fromNumber,
+                    needsBridge: false
+                };
+                root.statusError = false;
+                root.statusMessage = "Bridging " + root.activeSession.toNumber + ".";
+            } else {
+                root.statusError = true;
+                root.statusMessage = Model.parseErrorPayload(bridgeErr.text);
             }
         }
     }
@@ -817,6 +852,32 @@ Panel {
                         color: Commons.Color.accent || "#9ccfd8"
                         font.family: Style.font.family
                         font.pixelSize: Math.max(11, Style.font.pixelSize - 1)
+                    }
+
+                    Rectangle {
+                        visible: root.activeSession && root.activeSession.needsBridge === true
+                        radius: 6
+                        color: Commons.Color.accent || "#9ccfd8"
+                        implicitWidth: bridgeLabel.implicitWidth + 14
+                        implicitHeight: 24
+
+                        Text {
+                            id: bridgeLabel
+                            anchors.centerIn: parent
+                            text: "Bridge"
+                            textFormat: Text.PlainText
+                            color: Commons.Color.background || "#191724"
+                            font.family: Style.font.family
+                            font.pixelSize: Math.max(11, Style.font.pixelSize - 1)
+                            font.bold: true
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            enabled: !root.actionBusy
+                            onClicked: root.bridgeDestination()
+                        }
                     }
 
                     Rectangle {

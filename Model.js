@@ -132,8 +132,12 @@ function parseTargetsPayload(rawText) {
         if (!row || typeof row !== "object") continue;
         var id = Number(row.id);
         if (!isFinite(id) || id <= 0) continue;
-        var verified = row.verified === undefined ? true : row.verified === true;
-        if (!verified) continue;
+        var usable = row.usable !== undefined
+            ? row.usable === true
+            : (row.verification_status !== undefined
+                ? row.verification_status === "verified"
+                : (row.verified === undefined ? true : row.verified === true));
+        if (!usable) continue;
         out.push({
             id: Math.floor(id),
             label: clean(row.label || row.name || row.phone_number, 64),
@@ -146,13 +150,18 @@ function parseTargetsPayload(rawText) {
 function parseSessionPayload(rawText) {
     var data = safeParseJson(rawText);
     if (!data || typeof data !== "object") return null;
-    var sid = clean(data.session_id, 100);
+    var stateObj = (data.state && typeof data.state === "object") ? data.state : null;
+    var sid = clean(data.session_id || (stateObj ? stateObj.session_id : ""), 100);
     if (!SESSION_ID_RE.test(sid)) return null;
+    var phase = clean(data.status || data.phase || (stateObj ? stateObj.phase : "") || "starting", 32);
+    var toNum = clean(data.intended_destination || data.to_number || (stateObj ? stateObj.to_number : ""), 32);
+    var fromNum = clean(data.human_phone || data.from_number || data.caller_id || (stateObj ? stateObj.from_number : ""), 32);
     return {
         sessionId: sid,
-        phase: clean(data.phase || data.state || "starting", 32),
-        toNumber: clean(data.to_number, 32),
-        fromNumber: clean(data.from_number || data.caller_id, 32)
+        phase: phase,
+        toNumber: toNum,
+        fromNumber: fromNum,
+        needsBridge: phase === "ringing_human" && isValidE164(toNum)
     };
 }
 
@@ -200,6 +209,12 @@ function buildDtmfArgs(sessionId, digits) {
     if (!SESSION_ID_RE.test(String(sessionId || ""))) return null;
     if (!isValidDtmf(digits)) return null;
     return ["dialhard", "session", "dtmf", String(sessionId), String(digits), "--json"];
+}
+
+function buildBridgeDestinationArgs(sessionId, phoneNumber) {
+    if (!SESSION_ID_RE.test(String(sessionId || ""))) return null;
+    if (!isValidE164(phoneNumber)) return null;
+    return ["dialhard", "session", "add", String(sessionId), "--role", "pstn", "--to", phoneNumber, "--json"];
 }
 
 function buildEndSessionArgs(sessionId) {

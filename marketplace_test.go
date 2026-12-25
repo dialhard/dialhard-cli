@@ -210,11 +210,14 @@ assert(formatRateSummary(rate) === "Japan (+81) \u00b7 $0.032/min \u00b7 fixed",
 var contacts = parseContactsPayload('{"contacts":[{"name":"Alice <script>","phone_number":"+14155550191"},{"name":"Bad","phone_number":"invalid"}]}');
 assert(contacts.length === 1 && contacts[0].name === "Alice script" && contacts[0].phoneNumber === "+14155550191", "parseContactsPayload filters and cleans");
 
-var targets = parseTargetsPayload('{"forward_targets":[{"id":12,"label":"Mobile","phone_number":"+35799111222","verified":true},{"id":13,"label":"Unverified","phone_number":"+35799111333","verified":false}]}');
-assert(targets.length === 1 && targets[0].id === 12, "parseTargetsPayload keeps verified targets only");
+var targets = parseTargetsPayload('{"forward_targets":[{"id":12,"phone_number":"+35799111222","verification_status":"verified","usable":true},{"id":13,"phone_number":"+35799111333","verification_status":"pending","usable":false}]}');
+assert(targets.length === 1 && targets[0].id === 12 && targets[0].label === "+35799111222", "parseTargetsPayload respects Rails usable field");
 
-var sess = parseSessionPayload('{"session_id":"sess_12345678","phase":"ringing","to_number":"+81312345678"}');
-assert(sess && sess.sessionId === "sess_12345678" && sess.phase === "ringing", "parseSessionPayload");
+var sess = parseSessionPayload('{"state":{"session_id":"sess_12345678","phase":"ringing"},"human_mode":"callback_phone","status":"ringing_human","human_phone":"+35799111222","intended_destination":"+81312345678"}');
+assert(sess && sess.sessionId === "sess_12345678" && sess.phase === "ringing_human" && sess.toNumber === "+81312345678" && sess.needsBridge === true, "parseSessionPayload parses callback_phone bridge shape");
+
+var bridgeArgs = buildBridgeDestinationArgs("sess_12345678", "+81312345678");
+assert(bridgeArgs && bridgeArgs[1] === "session" && bridgeArgs[2] === "add" && bridgeArgs[6] === "--to" && bridgeArgs[7] === "+81312345678", "buildBridgeDestinationArgs");
 
 var cbArgs = buildCallbackDialArgs("+81312345678", 12);
 assert(cbArgs && cbArgs[0] === "dialhard" && cbArgs[5] === "--target-id" && cbArgs[6] === "12", "buildCallbackDialArgs");

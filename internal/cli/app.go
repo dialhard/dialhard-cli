@@ -163,13 +163,14 @@ func extractGlobalFlags(args []string) (globalOptions, []string, error) {
 		}
 		switch {
 		case arg == "--json":
-			// Only treat --json as the output-format global flag when NOT immediately
-			// followed by a JSON object argument for `dialhard call <tool> --json '{...}'`.
-			if len(rest) > 0 && rest[0] == "call" && i+1 < len(args) && strings.HasPrefix(strings.TrimSpace(args[i+1]), "{") {
+			// Preserve `--json '{...}'` as a payload flag for commands that accept JSON arguments.
+			if len(rest) > 0 && i+1 < len(args) && strings.HasPrefix(strings.TrimSpace(args[i+1]), "{") {
 				rest = append(rest, arg)
 			} else {
 				opts.JSON = true
 			}
+		case strings.HasPrefix(arg, "--json={"):
+			rest = append(rest, arg)
 		case arg == "--version" || arg == "-v":
 			if len(rest) == 0 {
 				opts.Version = true

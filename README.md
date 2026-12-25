@@ -232,11 +232,7 @@ rm -f "$(command -v dialhard)"
 rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/dialhard"
 ```
 
-If installed via Arch `makepkg` / AUR:
-
-```bash
-sudo pacman -R dialhard-cli
-```
+If installed as an Arch Linux package, remove the `dialhard-cli` package using your system package manager.
 
 ---
 

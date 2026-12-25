@@ -164,6 +164,23 @@ func TestCLIPublicAndAuthAndDomainCommands(t *testing.T) {
 	}
 	stdout.Reset()
 
+	// 5b. Pass-through domain command with --json '{...}' object payload (regression test)
+	if code := app.Run(ctx, []string{"routing", "receptionist", "--json", `{"phone_number":"+14155550191","active":true}`}); code != 0 {
+		t.Fatalf("routing receptionist --json failed (%d): %s", code, stderr.String())
+	}
+	if lastTool != "configure_inbound_receptionist" || lastArgs["phone_number"] != "+14155550191" || lastArgs["active"] != true {
+		t.Fatalf("unexpected routing receptionist payload: tool=%s args=%+v", lastTool, lastArgs)
+	}
+	stdout.Reset()
+
+	if code := app.Run(ctx, []string{"lifecycle", "apply", `--json={"phone_number":"+14155550191","dry_run":true}`}); code != 0 {
+		t.Fatalf("lifecycle apply --json= failed (%d): %s", code, stderr.String())
+	}
+	if lastTool != "apply_line_config" || lastArgs["dry_run"] != true {
+		t.Fatalf("unexpected lifecycle apply payload: tool=%s args=%+v", lastTool, lastArgs)
+	}
+	stdout.Reset()
+
 	// 6. Domain command: dial callback_phone
 	if code := app.Run(ctx, []string{"dial", "+35722123456", "--mode", "callback_phone", "--target-id", "12", "--transcribe", "--json"}); code != 0 {
 		t.Fatalf("dial callback failed (%d): %s", code, stderr.String())
