@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/r0busta/dialhard-cli/internal/config"
-	"github.com/r0busta/dialhard-cli/internal/version"
+	"github.com/dialhard/dialhard-cli/internal/config"
+	"github.com/dialhard/dialhard-cli/internal/version"
 )
 
 // ServerMetadata reflects RFC 8414 /.well-known/oauth-authorization-server on dialhard.com.

@@ -113,6 +113,18 @@ func TestMarketplaceManifestAndRequiredFiles(t *testing.T) {
 	if cfg.Width*cfg.Height > 40_000_000 || cfg.Width < 320 || cfg.Height < 200 {
 		t.Fatalf("preview.png dimensions %dx%d out of expected bounds", cfg.Width, cfg.Height)
 	}
+
+	// Ensure BarWidget.qml and Panel.qml moduleName stay synchronized with manifest.json id.
+	expectedModule := `moduleName: "` + m.ID + `"`
+	for _, qmlFile := range []string{"BarWidget.qml", "Panel.qml"} {
+		src, err := os.ReadFile(qmlFile)
+		if err != nil {
+			t.Fatalf("read %s: %v", qmlFile, err)
+		}
+		if !strings.Contains(string(src), expectedModule) {
+			t.Fatalf("%s must declare %s to match manifest.json id", qmlFile, expectedModule)
+		}
+	}
 }
 
 func TestMarketplaceSecurityBaselineAndQMLSafety(t *testing.T) {

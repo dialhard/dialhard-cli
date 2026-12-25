@@ -20,9 +20,9 @@ builds:
       - arm64
     ldflags:
       - -s -w
-      - -X github.com/r0busta/dialhard-cli/internal/version.Version={{.Version}}
-      - -X github.com/r0busta/dialhard-cli/internal/version.Commit={{.ShortCommit}}
-      - -X github.com/r0busta/dialhard-cli/internal/version.Date={{.Date}}
+      - -X github.com/dialhard/dialhard-cli/internal/version.Version={{.Version}}
+      - -X github.com/dialhard/dialhard-cli/internal/version.Commit={{.ShortCommit}}
+      - -X github.com/dialhard/dialhard-cli/internal/version.Date={{.Date}}
 
 archives:
   - id: dialhard

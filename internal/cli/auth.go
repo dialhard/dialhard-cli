@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/r0busta/dialhard-cli/internal/auth"
-	"github.com/r0busta/dialhard-cli/internal/client"
-	"github.com/r0busta/dialhard-cli/internal/config"
+	"github.com/dialhard/dialhard-cli/internal/auth"
+	"github.com/dialhard/dialhard-cli/internal/client"
+	"github.com/dialhard/dialhard-cli/internal/config"
 )
 
 func (a *App) cmdAuth(ctx context.Context, opts globalOptions, args []string) error {

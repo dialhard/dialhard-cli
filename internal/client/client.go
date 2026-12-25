@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/r0busta/dialhard-cli/internal/config"
-	"github.com/r0busta/dialhard-cli/internal/version"
+	"github.com/dialhard/dialhard-cli/internal/config"
+	"github.com/dialhard/dialhard-cli/internal/version"
 )
 
 const (

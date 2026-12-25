@@ -4,9 +4,9 @@ VERSION ?= 1.0.0
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w \
-	-X github.com/r0busta/dialhard-cli/internal/version.Version=$(VERSION) \
-	-X github.com/r0busta/dialhard-cli/internal/version.Commit=$(COMMIT) \
-	-X github.com/r0busta/dialhard-cli/internal/version.Date=$(DATE)
+	-X github.com/dialhard/dialhard-cli/internal/version.Version=$(VERSION) \
+	-X github.com/dialhard/dialhard-cli/internal/version.Commit=$(COMMIT) \
+	-X github.com/dialhard/dialhard-cli/internal/version.Date=$(DATE)
 
 .PHONY: build test check install uninstall clean
 

@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/r0busta/dialhard-cli/internal/cli"
+	"github.com/dialhard/dialhard-cli/internal/cli"
 )
 
 func main() {

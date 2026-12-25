@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/r0busta/dialhard-cli/internal/auth"
-	"github.com/r0busta/dialhard-cli/internal/client"
-	"github.com/r0busta/dialhard-cli/internal/config"
-	"github.com/r0busta/dialhard-cli/internal/version"
+	"github.com/dialhard/dialhard-cli/internal/auth"
+	"github.com/dialhard/dialhard-cli/internal/client"
+	"github.com/dialhard/dialhard-cli/internal/config"
+	"github.com/dialhard/dialhard-cli/internal/version"
 )
 
 // App holds CLI I/O streams and injectable dependencies for testing.

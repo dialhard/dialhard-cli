@@ -25,10 +25,10 @@ omarchy plugin validate .
 
 ## Publish the Public Repository & Release Tag
 
-1. Create the public GitHub repository `r0busta/dialhard-cli` and push `master`:
+1. Create the public GitHub repository `dialhard/dialhard-cli` (under `https://github.com/dialhard`) and push:
 
 ```bash
-gh repo create r0busta/dialhard-cli --public --source=. --remote=origin --push
+gh repo create dialhard/dialhard-cli --public --source=. --remote=origin --push
 ```
 
 2. Tag `v1.0.0` so GitHub Actions builds and publishes static Linux/macOS binaries + checksums:
@@ -47,7 +47,7 @@ The exact issue body below conforms to `omacom/omarchy-plugin-marketplace`'s `SU
 ```bash
 cat > /tmp/omarchy-dialhard-submission.md <<'EOF'
 ### Repository URL
-https://github.com/r0busta/dialhard-cli
+https://github.com/dialhard/dialhard-cli
 
 ### Category
 Productivity
@@ -59,7 +59,7 @@ bar, quickshell, ai
 telephony
 
 ### Maintainer notes
-Includes both the Omarchy top-bar Dialer Composer plugin (`io.github.r0busta.dialhard`) at the repository root and the companion zero-dependency Go CLI (`dialhard`) in `cmd/` and `internal/`.
+Includes both the Omarchy top-bar Dialer Composer plugin (`io.github.dialhard.dialer`) at the repository root and the companion zero-dependency Go CLI (`dialhard`) in `cmd/` and `internal/`.
 
 - The plugin invokes `dialhard` via `Quickshell.Io.Process` using explicit argv arrays only (no shell interpolation, no `curl | sh`, no `sudo`/`pkexec`, no package-manager calls, no secondary Quickshell instance).
 - All external CLI strings are sanitized through `Model.clean()` and rendered with `textFormat: Text.PlainText`.

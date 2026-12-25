@@ -1,6 +1,6 @@
 # Dialhard CLI & Omarchy Dialer Plugin
 
-Direct command-line interface for **Dialhard** telephony (full parity with Dialhard MCP, zero MCP ceremonies) paired with an **Omarchy** top-bar dialer composer plugin (`io.github.r0busta.dialhard`).
+Direct command-line interface for **Dialhard** telephony (full parity with Dialhard MCP, zero MCP ceremonies) paired with an **Omarchy** top-bar dialer composer plugin (`io.github.dialhard.dialer`).
 
 - **No MCP boilerplate:** Calls Dialhard's REST endpoints directly (`embed.dialhard.com/v1/rates*` and `dialhard.com/api/mcp/v1/*`) without JSON-RPC envelopes, `initialize` handshakes, SSE streams, or upfront schema bloat in LLM context windows.
 - **100% tool parity:** Supports all 4 public zero-auth tools (`rate`, `support`, `link`, `kb`), all 49+ authenticated Assistant tools (both via ergonomic domain subcommands and universal `dialhard call <tool>`), and session event subscriptions.
@@ -13,7 +13,7 @@ Direct command-line interface for **Dialhard** telephony (full parity with Dialh
 - **For the CLI (`dialhard`):**
   - Prebuilt static binary (Linux amd64/arm64, macOS arm64/amd64) **or** Go 1.26+ to build from source (zero third-party Go dependencies — standard library only).
   - Optional: `xdg-open` (Linux) or `open` (macOS) for browser OAuth login and `--open` dialer launch.
-- **For the Omarchy plugin (`io.github.r0busta.dialhard`):**
+- **For the Omarchy plugin (`io.github.dialhard.dialer`):**
   - Omarchy 4.5+ (`omarchy-shell` / Quickshell with `qs.Commons` and `qs.Ui`).
   - The `dialhard` CLI binary installed on `$PATH` (external dependency; the plugin invokes `dialhard` via explicit argv arrays and never downloads or installs binaries automatically).
 - **License:** MIT (see [LICENSE](LICENSE)).
@@ -27,7 +27,7 @@ Direct command-line interface for **Dialhard** telephony (full parity with Dialh
 **From source with Go (recommended on Omarchy / Arch Linux):**
 
 ```bash
-go install github.com/r0busta/dialhard-cli/cmd/dialhard@latest
+go install github.com/dialhard/dialhard-cli/cmd/dialhard@latest
 ```
 
 Ensure `$(go env GOPATH)/bin` (usually `~/go/bin`) is in your `$PATH`.
@@ -35,7 +35,7 @@ Ensure `$(go env GOPATH)/bin` (usually `~/go/bin`) is in your `$PATH`.
 **Or build locally:**
 
 ```bash
-git clone https://github.com/r0busta/dialhard-cli.git
+git clone https://github.com/dialhard/dialhard-cli.git
 cd dialhard-cli
 make install PREFIX="$HOME/.local"
 ```
@@ -52,7 +52,7 @@ makepkg -si
 Install directly from GitHub with the Omarchy CLI:
 
 ```bash
-omarchy plugin add https://github.com/r0busta/dialhard-cli --enable
+omarchy plugin add https://github.com/dialhard/dialhard-cli --enable
 ```
 
 Or validate a local checkout first:
@@ -219,8 +219,8 @@ dialhard events unsubscribe --id sub_123
 ### Remove the Omarchy Plugin
 
 ```bash
-omarchy plugin disable io.github.r0busta.dialhard
-omarchy plugin remove io.github.r0busta.dialhard
+omarchy plugin disable io.github.dialhard.dialer
+omarchy plugin remove io.github.dialhard.dialer
 omarchy restart shell
 ```
 

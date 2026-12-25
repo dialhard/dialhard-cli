@@ -1,3 +1,3 @@
-module github.com/r0busta/dialhard-cli
+module github.com/dialhard/dialhard-cli
 
 go 1.26

@@ -10,7 +10,7 @@ import "Model.js" as Model
 Panel {
     id: root
 
-    moduleName: "io.github.r0busta.dialhard"
+    moduleName: "io.github.dialhard.dialer"
 
     property var anchorItem: null
     property var hostWidget: null
@@ -508,7 +508,7 @@ Panel {
                     id: cliHintText
                     anchors.fill: parent
                     anchors.margins: 7
-                    text: "Install dialhard CLI first: go install github.com/r0busta/dialhard-cli/cmd/dialhard@latest"
+                    text: "Install dialhard CLI first: go install github.com/dialhard/dialhard-cli/cmd/dialhard@latest"
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Commons.Color.foreground || "#e0def4"

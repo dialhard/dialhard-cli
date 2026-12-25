@@ -11,7 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/r0busta/dialhard-cli/internal/client"
+	"github.com/dialhard/dialhard-cli/internal/client"
 )
 
 // PublicToolCatalog lists the 4 zero-auth public tools for `dialhard tools`.

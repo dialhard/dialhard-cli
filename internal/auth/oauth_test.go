@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/r0busta/dialhard-cli/internal/config"
+	"github.com/dialhard/dialhard-cli/internal/config"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
