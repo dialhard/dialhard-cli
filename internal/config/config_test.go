@@ -124,6 +124,12 @@ func TestURLValidationAndOriginBinding(t *testing.T) {
 	if !SameOrigin("https://dialhard.com", "https://DIALHARD.COM:443/api") {
 		t.Fatal("expected normalized same origin for default HTTPS port")
 	}
+	if got, err := ValidateBaseURL("https://DIALHARD.COM:443/"); err != nil || got != "https://dialhard.com" {
+		t.Fatalf("expected canonical https://dialhard.com, got %q err=%v", got, err)
+	}
+	if got, err := ValidateBaseURL("http://LOCALHOST:80/"); err != nil || got != "http://localhost" {
+		t.Fatalf("expected canonical http://localhost, got %q err=%v", got, err)
+	}
 	if SameOrigin("https://dialhard.com", "https://evil.dialhard.com") {
 		t.Fatal("subdomain must not match origin")
 	}

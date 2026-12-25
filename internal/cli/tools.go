@@ -22,11 +22,11 @@ var PublicToolCatalog = []client.ToolDefinition{
 	{Name: "search_dialhard_kb", Title: "Search Dialhard KB", Description: "Search Dialhard product documentation, caller ID rules, captions coverage, and policies."},
 }
 
-func (a *App) cmdTools(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdTools(ctx context.Context, opts *globalOptions, args []string) error {
 	fs := flag.NewFlagSet("tools", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	schemaName := fs.String("schema", "", "Show full JSON input/output schema for a specific tool")
-	if _, err := parseFlagsInterspersed(fs, args); err != nil {
+	if _, err := parseFlags(fs, opts, args); err != nil {
 		return err
 	}
 
@@ -86,19 +86,21 @@ func (a *App) cmdTools(ctx context.Context, opts globalOptions, args []string) e
 	return nil
 }
 
-func (a *App) cmdCall(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) < 1 {
-		return errors.New("usage: dialhard call <tool_name> [--arg key=value ...] [--json '{...}'] [--stdin]")
-	}
-	toolName := args[0]
-	toolArgs, err := parseToolArguments(args[1:], a.Stdin)
+func (a *App) cmdCall(ctx context.Context, opts *globalOptions, args []string) error {
+	toolArgs, pos, err := parseToolArgumentsPositional(opts, args, a.Stdin)
 	if err != nil {
 		return err
 	}
-	return a.invokeTool(ctx, opts, toolName, toolArgs)
+	if len(pos) < 1 {
+		return errors.New("usage: dialhard call <tool_name> [--arg key=value ...] [--json '{...}'] [--stdin]")
+	}
+	if len(pos) > 1 {
+		return fmt.Errorf("unexpected positional arguments: %s (use --arg key=value or --json '{...}')", strings.Join(pos[1:], " "))
+	}
+	return a.invokeTool(ctx, opts, pos[0], toolArgs)
 }
 
-func (a *App) invokeTool(ctx context.Context, opts globalOptions, toolName string, toolArgs map[string]any) error {
+func (a *App) invokeTool(ctx context.Context, opts *globalOptions, toolName string, toolArgs map[string]any) error {
 	// Route the 4 public tools directly to their zero-auth endpoints without loading stored credentials.
 	switch toolName {
 	case "lookup_calling_rate":
@@ -179,7 +181,18 @@ func (s *stringListFlag) Set(v string) error {
 	return nil
 }
 
-func parseToolArguments(args []string, stdin io.Reader) (map[string]any, error) {
+func parseToolArguments(opts *globalOptions, args []string, stdin io.Reader) (map[string]any, error) {
+	result, pos, err := parseToolArgumentsPositional(opts, args, stdin)
+	if err != nil {
+		return nil, err
+	}
+	if len(pos) > 0 {
+		return nil, fmt.Errorf("unexpected positional arguments: %s (use --arg key=value or --json '{...}')", strings.Join(pos, " "))
+	}
+	return result, nil
+}
+
+func parseToolArgumentsPositional(opts *globalOptions, args []string, stdin io.Reader) (map[string]any, []string, error) {
 	fs := flag.NewFlagSet("tool-args", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var kvFlags stringListFlag
@@ -187,12 +200,40 @@ func parseToolArguments(args []string, stdin io.Reader) (map[string]any, error) 
 	jsonPayload := fs.String("json", "", "Raw JSON object of tool arguments")
 	useStdin := fs.Bool("stdin", false, "Read JSON object of tool arguments from stdin")
 
-	pos, err := parseFlagsInterspersed(fs, args)
-	if err != nil {
-		return nil, err
+	// Disambiguate bare boolean `--json` output mode from `--json '{...}'` payload flag
+	// without stealing values that belong to `--arg` or `--json`.
+	filtered := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			filtered = append(filtered, args[i:]...)
+			break
+		}
+		if arg == "--arg" || arg == "-arg" {
+			filtered = append(filtered, arg)
+			if i+1 < len(args) {
+				i++
+				filtered = append(filtered, args[i])
+			}
+			continue
+		}
+		if arg == "--json" {
+			if i+1 >= len(args) || !strings.HasPrefix(strings.TrimSpace(args[i+1]), "{") {
+				if opts != nil {
+					opts.JSON = true
+				}
+				continue
+			}
+			filtered = append(filtered, arg, args[i+1])
+			i++
+			continue
+		}
+		filtered = append(filtered, arg)
 	}
-	if len(pos) > 0 {
-		return nil, fmt.Errorf("unexpected positional arguments: %s (use --arg key=value or --json '{...}')", strings.Join(pos, " "))
+
+	pos, err := parseFlagsInterspersed(fs, filtered)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	result := map[string]any{}
@@ -200,12 +241,12 @@ func parseToolArguments(args []string, stdin io.Reader) (map[string]any, error) 
 	if *useStdin {
 		raw, err := io.ReadAll(io.LimitReader(stdin, 64*1024))
 		if err != nil {
-			return nil, fmt.Errorf("read stdin: %w", err)
+			return nil, nil, fmt.Errorf("read stdin: %w", err)
 		}
 		trimmed := strings.TrimSpace(string(raw))
 		if trimmed != "" {
 			if err := json.Unmarshal([]byte(trimmed), &result); err != nil {
-				return nil, fmt.Errorf("parse stdin JSON object: %w", err)
+				return nil, nil, fmt.Errorf("parse stdin JSON object: %w", err)
 			}
 		}
 	}
@@ -213,7 +254,7 @@ func parseToolArguments(args []string, stdin io.Reader) (map[string]any, error) 
 	if strings.TrimSpace(*jsonPayload) != "" {
 		var overlay map[string]any
 		if err := json.Unmarshal([]byte(*jsonPayload), &overlay); err != nil {
-			return nil, fmt.Errorf("parse --json object: %w", err)
+			return nil, nil, fmt.Errorf("parse --json object: %w", err)
 		}
 		for k, v := range overlay {
 			result[k] = v
@@ -223,11 +264,11 @@ func parseToolArguments(args []string, stdin io.Reader) (map[string]any, error) 
 	for _, kv := range kvFlags {
 		key, rawVal, ok := strings.Cut(kv, "=")
 		if !ok || strings.TrimSpace(key) == "" {
-			return nil, fmt.Errorf("invalid --arg %q: expected key=value", kv)
+			return nil, nil, fmt.Errorf("invalid --arg %q: expected key=value", kv)
 		}
 		result[strings.TrimSpace(key)] = parseTypedValue(rawVal)
 	}
-	return result, nil
+	return result, pos, nil
 }
 
 func parseTypedValue(raw string) any {
@@ -259,6 +300,23 @@ func parseTypedValue(raw string) any {
 	return raw
 }
 
+// parseFlags registers the shared --json boolean flag on fs (unless already registered)
+// and parses interspersed flags and positional arguments.
+func parseFlags(fs *flag.FlagSet, opts *globalOptions, args []string) ([]string, error) {
+	if opts != nil && fs.Lookup("json") == nil {
+		fs.BoolVar(&opts.JSON, "json", opts.JSON, "Output machine-readable JSON")
+	}
+	return parseFlagsInterspersed(fs, args)
+}
+
+// parseNoFlags parses arguments for subcommands that only accept positional arguments
+// (plus shared --json / --help flags and the `--` end-of-options delimiter).
+func parseNoFlags(opts *globalOptions, args []string) ([]string, error) {
+	fs := flag.NewFlagSet("args", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return parseFlags(fs, opts, args)
+}
+
 // parseFlagsInterspersed parses Go flag.FlagSet even when flags appear after positional arguments.
 func parseFlagsInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	var positional []string
@@ -279,9 +337,15 @@ func parseFlagsInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 			break
 		}
 		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			name := strings.TrimLeft(arg, "-")
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				name = name[:eq]
+			}
+			if name == "h" || name == "help" {
+				return nil, flag.ErrHelp
+			}
 			flagArgs = append(flagArgs, arg)
 			if !strings.Contains(arg, "=") {
-				name := strings.TrimLeft(arg, "-")
 				if !boolFlags[name] && i+1 < len(args) {
 					i++
 					flagArgs = append(flagArgs, args[i])

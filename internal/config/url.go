@@ -115,6 +115,7 @@ func parseStrictHTTPURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("plaintext http:// is only allowed for loopback hosts, not %q", host)
 	}
 	u.Scheme = scheme
+	u.Host = canonicalHostPort(scheme, host, u.Port())
 	return u, nil
 }
 
@@ -124,8 +125,11 @@ func sameParsedOrigin(a, b *url.URL) bool {
 
 func formatOrigin(u *url.URL) string {
 	scheme := strings.ToLower(u.Scheme)
-	host := strings.ToLower(u.Hostname())
-	port := u.Port()
+	return scheme + "://" + canonicalHostPort(scheme, u.Hostname(), u.Port())
+}
+
+func canonicalHostPort(scheme, hostname, port string) string {
+	host := strings.ToLower(hostname)
 	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		port = ""
 	}
@@ -133,7 +137,7 @@ func formatOrigin(u *url.URL) string {
 		host = "[" + host + "]"
 	}
 	if port != "" {
-		return scheme + "://" + host + ":" + port
+		return host + ":" + port
 	}
-	return scheme + "://" + host
+	return host
 }

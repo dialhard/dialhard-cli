@@ -93,7 +93,8 @@ func (o *OAuthClient) Discover(ctx context.Context) (*ServerMetadata, error) {
 	}
 
 	// RFC 8414 §3.3: issuer must match the base URL used to retrieve metadata.
-	if strings.TrimRight(strings.TrimSpace(meta.Issuer), "/") != baseURL {
+	normIssuer, err := config.ValidateBaseURL(meta.Issuer)
+	if err != nil || normIssuer != baseURL {
 		return nil, fmt.Errorf("oauth discovery issuer %q does not match expected %q", meta.Issuer, baseURL)
 	}
 

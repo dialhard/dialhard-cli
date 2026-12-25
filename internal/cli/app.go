@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -84,7 +85,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		a.printCommandHelp(subArgs[0])
 		return 0
 	}
-	if opts.Help || hasHelpFlag(subArgs) {
+	if opts.Help || (len(subArgs) > 0 && (subArgs[0] == "-h" || subArgs[0] == "--help")) {
 		a.printCommandHelp(cmd)
 		return 0
 	}
@@ -92,53 +93,57 @@ func (a *App) Run(ctx context.Context, args []string) int {
 	var runErr error
 	switch cmd {
 	case "rate":
-		runErr = a.cmdRate(ctx, opts, subArgs)
+		runErr = a.cmdRate(ctx, &opts, subArgs)
 	case "support":
-		runErr = a.cmdSupport(ctx, opts, subArgs)
+		runErr = a.cmdSupport(ctx, &opts, subArgs)
 	case "link":
-		runErr = a.cmdLink(ctx, opts, subArgs)
+		runErr = a.cmdLink(ctx, &opts, subArgs)
 	case "kb":
-		runErr = a.cmdKB(ctx, opts, subArgs)
+		runErr = a.cmdKB(ctx, &opts, subArgs)
 	case "auth":
-		runErr = a.cmdAuth(ctx, opts, subArgs)
+		runErr = a.cmdAuth(ctx, &opts, subArgs)
 	case "tools":
-		runErr = a.cmdTools(ctx, opts, subArgs)
+		runErr = a.cmdTools(ctx, &opts, subArgs)
 	case "call":
-		runErr = a.cmdCall(ctx, opts, subArgs)
+		runErr = a.cmdCall(ctx, &opts, subArgs)
 	case "account":
-		runErr = a.cmdAccount(ctx, opts, subArgs)
+		runErr = a.cmdAccount(ctx, &opts, subArgs)
 	case "dial":
-		runErr = a.cmdDial(ctx, opts, subArgs)
+		runErr = a.cmdDial(ctx, &opts, subArgs)
 	case "session":
-		runErr = a.cmdSession(ctx, opts, subArgs)
+		runErr = a.cmdSession(ctx, &opts, subArgs)
 	case "numbers":
-		runErr = a.cmdNumbers(ctx, opts, subArgs)
+		runErr = a.cmdNumbers(ctx, &opts, subArgs)
 	case "calls":
-		runErr = a.cmdCalls(ctx, opts, subArgs)
+		runErr = a.cmdCalls(ctx, &opts, subArgs)
 	case "voicemails":
-		runErr = a.cmdVoicemails(ctx, opts, subArgs)
+		runErr = a.cmdVoicemails(ctx, &opts, subArgs)
 	case "callbacks":
-		runErr = a.cmdCallbacks(ctx, opts, subArgs)
+		runErr = a.cmdCallbacks(ctx, &opts, subArgs)
 	case "followups":
-		runErr = a.cmdFollowups(ctx, opts, subArgs)
+		runErr = a.cmdFollowups(ctx, &opts, subArgs)
 	case "sms":
-		runErr = a.cmdSMS(ctx, opts, subArgs)
+		runErr = a.cmdSMS(ctx, &opts, subArgs)
 	case "contacts":
-		runErr = a.cmdContacts(ctx, opts, subArgs)
+		runErr = a.cmdContacts(ctx, &opts, subArgs)
 	case "routing":
-		runErr = a.cmdRouting(ctx, opts, subArgs)
+		runErr = a.cmdRouting(ctx, &opts, subArgs)
 	case "lifecycle":
-		runErr = a.cmdLifecycle(ctx, opts, subArgs)
+		runErr = a.cmdLifecycle(ctx, &opts, subArgs)
 	case "briefing":
-		runErr = a.cmdBriefing(ctx, opts, subArgs)
+		runErr = a.cmdBriefing(ctx, &opts, subArgs)
 	case "automations":
-		runErr = a.cmdAutomations(ctx, opts, subArgs)
+		runErr = a.cmdAutomations(ctx, &opts, subArgs)
 	case "events":
-		runErr = a.cmdEvents(ctx, opts, subArgs)
+		runErr = a.cmdEvents(ctx, &opts, subArgs)
 	default:
 		runErr = fmt.Errorf("unknown command %q (run `dialhard --help` to see available commands)", cmd)
 	}
 
+	if errors.Is(runErr, flag.ErrHelp) {
+		a.printCommandHelp(cmd)
+		return 0
+	}
 	if runErr != nil {
 		return a.fail(opts.JSON, runErr)
 	}
@@ -147,91 +152,44 @@ func (a *App) Run(ctx context.Context, args []string) int {
 
 func extractGlobalFlags(args []string) (globalOptions, []string, error) {
 	var opts globalOptions
-	rest := make([]string, 0, len(args))
-	passthrough := false
-
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if passthrough {
-			rest = append(rest, arg)
-			continue
-		}
 		if arg == "--" {
-			passthrough = true
-			rest = append(rest, arg)
-			continue
+			return opts, args[i+1:], nil
 		}
 		switch {
 		case arg == "--json":
-			// Preserve `--json '{...}'` as a payload flag for commands that accept JSON arguments.
-			if len(rest) > 0 && i+1 < len(args) && strings.HasPrefix(strings.TrimSpace(args[i+1]), "{") {
-				rest = append(rest, arg)
-			} else {
-				opts.JSON = true
-			}
-		case strings.HasPrefix(arg, "--json={"):
-			rest = append(rest, arg)
+			opts.JSON = true
 		case arg == "--version" || arg == "-v":
-			if len(rest) == 0 {
-				opts.Version = true
-			} else {
-				rest = append(rest, arg)
-			}
+			opts.Version = true
 		case arg == "--help" || arg == "-h":
 			opts.Help = true
 		case arg == "--base-url":
-			if len(rest) == 0 {
-				if i+1 >= len(args) {
-					return opts, nil, errors.New("--base-url requires a value")
-				}
-				i++
-				opts.BaseURL = args[i]
-			} else {
-				rest = append(rest, arg)
+			if i+1 >= len(args) {
+				return opts, nil, errors.New("--base-url requires a value")
 			}
+			i++
+			opts.BaseURL = args[i]
 		case strings.HasPrefix(arg, "--base-url="):
-			if len(rest) == 0 {
-				opts.BaseURL = strings.TrimPrefix(arg, "--base-url=")
-			} else {
-				rest = append(rest, arg)
-			}
+			opts.BaseURL = strings.TrimPrefix(arg, "--base-url=")
 		case arg == "--rates-url":
-			if len(rest) == 0 {
-				if i+1 >= len(args) {
-					return opts, nil, errors.New("--rates-url requires a value")
-				}
-				i++
-				opts.RatesURL = args[i]
-			} else {
-				rest = append(rest, arg)
+			if i+1 >= len(args) {
+				return opts, nil, errors.New("--rates-url requires a value")
 			}
+			i++
+			opts.RatesURL = args[i]
 		case strings.HasPrefix(arg, "--rates-url="):
-			if len(rest) == 0 {
-				opts.RatesURL = strings.TrimPrefix(arg, "--rates-url=")
-			} else {
-				rest = append(rest, arg)
-			}
+			opts.RatesURL = strings.TrimPrefix(arg, "--rates-url=")
 		default:
-			rest = append(rest, arg)
+			// Stop parsing global flags at the command token so subcommand flag values are never stolen.
+			return opts, args[i:], nil
 		}
 	}
-	return opts, rest, nil
-}
-
-func hasHelpFlag(args []string) bool {
-	for _, a := range args {
-		if a == "--" {
-			return false
-		}
-		if a == "-h" || a == "--help" {
-			return true
-		}
-	}
-	return false
+	return opts, nil, nil
 }
 
 // buildPublicClient constructs a zero-auth client without loading or refreshing stored credentials.
-func (a *App) buildPublicClient(opts globalOptions) (*client.Client, error) {
+func (a *App) buildPublicClient(opts *globalOptions) (*client.Client, error) {
 	baseURL, err := config.ValidateBaseURL(config.ResolveBaseURL(opts.BaseURL, nil))
 	if err != nil {
 		return nil, fmt.Errorf("invalid base URL: %w", err)
@@ -247,7 +205,7 @@ func (a *App) buildPublicClient(opts globalOptions) (*client.Client, error) {
 	return factory(baseURL, ratesURL, ""), nil
 }
 
-func (a *App) buildClient(ctx context.Context, opts globalOptions) (*client.Client, *config.Credentials, error) {
+func (a *App) buildClient(ctx context.Context, opts *globalOptions) (*client.Client, *config.Credentials, error) {
 	ratesURL, err := config.ValidateBaseURL(config.ResolveRatesURL(opts.RatesURL))
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid rates URL: %w", err)
@@ -312,15 +270,24 @@ func (a *App) buildClient(ctx context.Context, opts globalOptions) (*client.Clie
 	return c, creds, nil
 }
 
-func (a *App) loadCredentials() (*config.Credentials, error) {
-	if a.Store == nil {
-		store, err := config.DefaultStore()
-		if err != nil {
-			return &config.Credentials{}, nil
-		}
-		a.Store = store
+func (a *App) ensureStore() (*config.Store, error) {
+	if a.Store != nil {
+		return a.Store, nil
 	}
-	return a.Store.Load()
+	store, err := config.DefaultStore()
+	if err != nil {
+		return nil, err
+	}
+	a.Store = store
+	return a.Store, nil
+}
+
+func (a *App) loadCredentials() (*config.Credentials, error) {
+	store, err := a.ensureStore()
+	if err != nil {
+		return &config.Credentials{}, nil
+	}
+	return store.Load()
 }
 
 func (a *App) refreshCredentials(ctx context.Context, baseURL string, creds *config.Credentials) (*config.Credentials, error) {

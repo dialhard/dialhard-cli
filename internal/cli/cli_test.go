@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/dialhard/dialhard-cli/internal/auth"
 	"github.com/dialhard/dialhard-cli/internal/client"
 	"github.com/dialhard/dialhard-cli/internal/config"
 )
@@ -302,9 +304,21 @@ func TestSecurityRegressions(t *testing.T) {
 	}
 	stderr.Reset()
 
-	// 3. F-940baeecbd: Plaintext non-loopback http:// rejected
+	// 3. F-940baeecbd: Plaintext non-loopback http:// rejected on both public and authenticated commands
+	seenHosts = nil
 	if code := app.Run(ctx, []string{"--base-url", "http://evil.example", "rate", "+81312345678"}); code == 0 {
-		t.Fatal("expected plaintext non-loopback http:// base URL to be rejected")
+		t.Fatal("expected plaintext non-loopback http:// base URL to be rejected on public rate")
+	}
+	if len(seenHosts) != 0 {
+		t.Fatalf("expected 0 requests on rejected http:// rate, got %v", seenHosts)
+	}
+	stderr.Reset()
+
+	if code := app.Run(ctx, []string{"--base-url", "http://evil.example", "account"}); code == 0 {
+		t.Fatal("expected plaintext non-loopback http:// base URL to be rejected on authenticated account")
+	}
+	if len(seenHosts) != 0 {
+		t.Fatalf("expected 0 requests on rejected http:// account, got %v", seenHosts)
 	}
 	stderr.Reset()
 
@@ -321,11 +335,314 @@ func TestSecurityRegressions(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 
-	// 5. F-579f4c3040: ANSI escape sequences stripped in non-JSON stdout
+	// 5. F-579f4c3040: ANSI escape sequences stripped in non-JSON stdout AND App.fail stderr
 	if code := app.Run(ctx, []string{"rate", "+81312345678"}); code != 0 {
 		t.Fatalf("rate non-JSON failed: %s", stderr.String())
 	}
 	if strings.Contains(stdout.String(), "\x1b") || strings.Contains(stdout.String(), "\x07") {
 		t.Fatalf("expected ANSI escape sequences stripped from stdout, got %q", stdout.String())
+	}
+	stdout.Reset()
+
+	// Trigger API 400 error with ANSI escape sequences in message -> App.fail non-JSON stderr must strip them.
+	if code := app.Run(ctx, []string{"events", "list"}); code == 0 {
+		t.Fatal("expected events list 400 error")
+	}
+	if strings.Contains(stderr.String(), "\x1b") || strings.Contains(stderr.String(), "\x07") {
+		t.Fatalf("expected ANSI escape sequences stripped from stderr, got %q", stderr.String())
+	}
+	stderr.Reset()
+}
+
+func TestAdversarialReviewRegressions(t *testing.T) {
+	var lastTool string
+	var lastArgs map[string]any
+	var revokeStatus int = http.StatusInternalServerError
+
+	app, stdout, stderr, _ := newTestApp(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/rates":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"origin_country": "US",
+				"currency":       "USD",
+				"countries": []map[string]any{
+					{
+						"country":      "Cyprus",
+						"iso_code":     "CY",
+						"phone_code":   "357",
+						"region":       "Europe",
+						"min_rate":     0.02,
+						"max_rate":     0.05,
+						"rate_display": "$0.02",
+					},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/mcp/v1/tools":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"enabled": true,
+				"scopes":  []string{"account:read", "inbox:write", "routing:write"},
+				"tools":   []map[string]any{{"name": "upsert_contact", "title": "Upsert"}},
+			})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/mcp/v1/tools/"):
+			lastTool = strings.TrimPrefix(r.URL.Path, "/api/mcp/v1/tools/")
+			var body struct {
+				Arguments map[string]any `json:"arguments"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			lastArgs = body.Arguments
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"ok": true}})
+		case r.Method == http.MethodPost && r.URL.Path == "/oauth/revoke":
+			w.WriteHeader(revokeStatus)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "bad", "message": "boom"})
+		}
+	})
+	app.NewOAuth = func(baseURL string) *auth.OAuthClient {
+		oc := auth.NewOAuthClient(baseURL)
+		oc.HTTPClient = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				rec := httptest.NewRecorder()
+				if req.URL.Path == "/oauth/revoke" {
+					rec.WriteHeader(revokeStatus)
+					return rec.Result(), nil
+				}
+				rec.WriteHeader(http.StatusNotFound)
+				return rec.Result(), nil
+			}),
+		}
+		return oc
+	}
+	ctx := context.Background()
+
+	// Finding 1: Corrupt credentials.json must NOT deadlock auth token or auth logout.
+	if err := os.WriteFile(app.Store.Path, []byte("{corrupt json"), 0o600); err != nil {
+		t.Fatalf("write corrupt credentials: %v", err)
+	}
+	app.Stdin = strings.NewReader("dh_mcp_recovered1234\n")
+	if code := app.Run(ctx, []string{"auth", "token", "--stdin", "--json"}); code != 0 {
+		t.Fatalf("auth token failed with corrupt credentials.json: %s", stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+
+	// Corrupt again -> auth logout must still clear the file and report revoke_error.
+	if err := os.WriteFile(app.Store.Path, []byte("{corrupt json"), 0o600); err != nil {
+		t.Fatalf("write corrupt credentials: %v", err)
+	}
+	if code := app.Run(ctx, []string{"auth", "logout", "--json"}); code != 0 {
+		t.Fatalf("auth logout failed with corrupt credentials.json: %s", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"logged_out": true`) || !strings.Contains(stdout.String(), `"revoked": false`) || !strings.Contains(stdout.String(), `"revoke_error"`) {
+		t.Fatalf("unexpected logout JSON on corrupt credentials: %s", stdout.String())
+	}
+	if _, err := os.Stat(app.Store.Path); !os.IsNotExist(err) {
+		t.Fatalf("expected corrupt credentials.json to be removed, stat err=%v", err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+
+	// Finding 5: OAuth logout on HTTP 500 revocation clears local file and returns revoked:false + revoke_error.
+	if err := app.Store.Save(&config.Credentials{
+		AuthKind:           config.AuthKindOAuth,
+		BaseURL:            "https://dialhard.test",
+		AccessToken:        "oa_acc",
+		RefreshToken:       "oa_ref",
+		RevocationEndpoint: "https://dialhard.test/oauth/revoke",
+	}); err != nil {
+		t.Fatalf("save oauth creds: %v", err)
+	}
+	if code := app.Run(ctx, []string{"auth", "logout", "--json"}); code != 0 {
+		t.Fatalf("auth logout failed on 500 revoke: %s", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"logged_out": true`) || !strings.Contains(stdout.String(), `"revoked": false`) || !strings.Contains(stdout.String(), `"revoke_error"`) {
+		t.Fatalf("expected revoked:false + revoke_error on 500 revoke, got %s", stdout.String())
+	}
+	if _, err := os.Stat(app.Store.Path); !os.IsNotExist(err) {
+		t.Fatalf("expected credentials file removed after failed revoke, stat err=%v", err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+
+	// Re-authenticate for flag/delimiter tests.
+	app.Stdin = strings.NewReader("dh_mcp_valid5678\n")
+	if code := app.Run(ctx, []string{"auth", "token", "--stdin", "--json"}); code != 0 {
+		t.Fatalf("re-auth token failed: %s", stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+
+	// Finding 2: Subcommand flag values "-h" and "--json" must NOT be stolen by global flag extraction.
+	lastTool, lastArgs = "", nil
+	if code := app.Run(ctx, []string{"contacts", "upsert", "+14155550191", "Alice", "--notes", "-h"}); code != 0 {
+		t.Fatalf("contacts upsert --notes -h failed: %s", stderr.String())
+	}
+	if lastTool != "upsert_contact" || lastArgs["notes"] != "-h" {
+		t.Fatalf("expected upsert_contact with notes=-h, got tool=%q args=%+v", lastTool, lastArgs)
+	}
+	stdout.Reset()
+
+	lastTool, lastArgs = "", nil
+	if code := app.Run(ctx, []string{"contacts", "upsert", "+14155550191", "Alice", "--notes", "--json"}); code != 0 {
+		t.Fatalf("contacts upsert --notes --json failed: %s", stderr.String())
+	}
+	if lastTool != "upsert_contact" || lastArgs["notes"] != "--json" {
+		t.Fatalf("expected upsert_contact with notes=--json, got tool=%q args=%+v", lastTool, lastArgs)
+	}
+	stdout.Reset()
+
+	// Actual --help flag on subcommand still shows help without making an API call.
+	lastTool = ""
+	if code := app.Run(ctx, []string{"contacts", "upsert", "--help"}); code != 0 {
+		t.Fatalf("contacts upsert --help failed: %s", stderr.String())
+	}
+	if lastTool != "" || !strings.Contains(stdout.String(), "contacts") {
+		t.Fatalf("expected help output with no tool call, got tool=%q out=%q", lastTool, stdout.String())
+	}
+	stdout.Reset()
+
+	// Trailing --json on a failing command emits JSON error on stderr.
+	if code := app.Run(ctx, []string{"events", "list", "--json"}); code == 0 {
+		t.Fatal("expected events list --json to fail with 400")
+	}
+	if !strings.Contains(stderr.String(), `"error"`) {
+		t.Fatalf("expected JSON error on stderr for trailing --json, got %q", stderr.String())
+	}
+	stderr.Reset()
+
+	// Finding 3: All positional-only subcommands strip the `--` end-of-options delimiter.
+	cases := []struct {
+		argv      []string
+		wantTool  string
+		checkArgs func(t *testing.T)
+	}{
+		{
+			argv:     []string{"support", "--", "+357"},
+			wantTool: "",
+			checkArgs: func(t *testing.T) {
+				if !strings.Contains(stdout.String(), "Cyprus") || !strings.Contains(stdout.String(), "+357") {
+					t.Fatalf("unexpected support output: %q", stdout.String())
+				}
+			},
+		},
+		{
+			argv:     []string{"call", "--", "get_account_summary"},
+			wantTool: "get_account_summary",
+		},
+		{
+			argv:     []string{"numbers", "online", "--", "+14155550191"},
+			wantTool: "set_line_availability",
+			checkArgs: func(t *testing.T) {
+				if lastArgs["phone_number"] != "+14155550191" || lastArgs["online"] != true {
+					t.Fatalf("unexpected numbers online args: %+v", lastArgs)
+				}
+			},
+		},
+		{
+			argv:     []string{"numbers", "offline", "--", "+14155550191"},
+			wantTool: "set_line_availability",
+			checkArgs: func(t *testing.T) {
+				if lastArgs["phone_number"] != "+14155550191" || lastArgs["online"] != false {
+					t.Fatalf("unexpected numbers offline args: %+v", lastArgs)
+				}
+			},
+		},
+		{
+			argv:     []string{"callbacks", "update", "--", "42", "completed"},
+			wantTool: "update_callback_request",
+			checkArgs: func(t *testing.T) {
+				if lastArgs["callback_request_id"].(float64) != 42 || lastArgs["status"] != "completed" {
+					t.Fatalf("unexpected callbacks update args: %+v", lastArgs)
+				}
+			},
+		},
+		{
+			argv:     []string{"followups", "update", "--", "7"},
+			wantTool: "update_follow_up",
+			checkArgs: func(t *testing.T) {
+				if lastArgs["follow_up_id"].(float64) != 7 {
+					t.Fatalf("unexpected followups update args: %+v", lastArgs)
+				}
+			},
+		},
+		{
+			argv:     []string{"routing", "get", "--", "+14155550191"},
+			wantTool: "get_inbound_routing",
+			checkArgs: func(t *testing.T) {
+				if lastArgs["phone_number"] != "+14155550191" {
+					t.Fatalf("unexpected routing get args: %+v", lastArgs)
+				}
+			},
+		},
+		{
+			argv:     []string{"routing", "modules", "get", "--", "+14155550191"},
+			wantTool: "get_session_modules",
+			checkArgs: func(t *testing.T) {
+				if lastArgs["phone_number"] != "+14155550191" {
+					t.Fatalf("unexpected routing modules get args: %+v", lastArgs)
+				}
+			},
+		},
+		{
+			argv:     []string{"lifecycle", "validate", "--", "+14155550191"},
+			wantTool: "validate_setup",
+			checkArgs: func(t *testing.T) {
+				if lastArgs["phone_number"] != "+14155550191" {
+					t.Fatalf("unexpected lifecycle validate args: %+v", lastArgs)
+				}
+			},
+		},
+		{
+			argv:     []string{"lifecycle", "export", "--", "+14155550191"},
+			wantTool: "export_line_config",
+			checkArgs: func(t *testing.T) {
+				if lastArgs["phone_number"] != "+14155550191" {
+					t.Fatalf("unexpected lifecycle export args: %+v", lastArgs)
+				}
+			},
+		},
+		{
+			argv:     []string{"lifecycle", "versions", "--", "+14155550191"},
+			wantTool: "list_configuration_versions",
+			checkArgs: func(t *testing.T) {
+				if lastArgs["phone_number"] != "+14155550191" {
+					t.Fatalf("unexpected lifecycle versions args: %+v", lastArgs)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		lastTool, lastArgs = "", nil
+		stdout.Reset()
+		stderr.Reset()
+		if code := app.Run(ctx, tc.argv); code != 0 {
+			t.Fatalf("command %v failed: %s", tc.argv, stderr.String())
+		}
+		if tc.wantTool != "" && lastTool != tc.wantTool {
+			t.Fatalf("command %v called tool %q, want %q", tc.argv, lastTool, tc.wantTool)
+		}
+		if tc.checkArgs != nil {
+			tc.checkArgs(t)
+		}
+	}
+
+	// Finding 5: Unresolvable config dir (nil a.Store) returns clean error instead of panicking.
+	t.Setenv("DIALHARD_CONFIG_DIR", "")
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	nilStoreApp := &App{
+		Stdin:  strings.NewReader("dh_mcp_test1234\n"),
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+	}
+	for _, argv := range [][]string{
+		{"auth", "status"},
+		{"auth", "logout"},
+		{"auth", "token", "--stdin"},
+		{"auth", "login", "--no-browser"},
+	} {
+		if code := nilStoreApp.Run(ctx, argv); code == 0 {
+			t.Fatalf("expected non-zero exit when user config dir cannot be resolved for %v", argv)
+		}
 	}
 }

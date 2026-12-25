@@ -11,14 +11,18 @@ import (
 	"strings"
 )
 
-func (a *App) cmdAccount(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) > 0 {
+func (a *App) cmdAccount(ctx context.Context, opts *globalOptions, args []string) error {
+	pos, err := parseNoFlags(opts, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
 		return errors.New("usage: dialhard account [--json]")
 	}
 	return a.invokeTool(ctx, opts, "get_account_summary", map[string]any{})
 }
 
-func (a *App) cmdDial(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdDial(ctx context.Context, opts *globalOptions, args []string) error {
 	fs := flag.NewFlagSet("dial", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	openBrowser := fs.Bool("open", false, "Open prefilled browser dialer instead of starting a fluid session")
@@ -32,7 +36,7 @@ func (a *App) cmdDial(ctx context.Context, opts globalOptions, args []string) er
 	transcribe := fs.Bool("transcribe", false, "Attach server-side transcription module")
 	lang := fs.String("lang", "", "Transcription language (default: multi)")
 
-	pos, err := parseFlagsInterspersed(fs, args)
+	pos, err := parseFlags(fs, opts, args)
 	if err != nil {
 		return err
 	}
@@ -93,7 +97,7 @@ func (a *App) cmdDial(ctx context.Context, opts globalOptions, args []string) er
 	return a.invokeTool(ctx, opts, "start_fluid_call", toolArgs)
 }
 
-func (a *App) cmdSession(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdSession(ctx context.Context, opts *globalOptions, args []string) error {
 	if len(args) == 0 {
 		a.printCommandHelp("session")
 		return nil
@@ -103,7 +107,7 @@ func (a *App) cmdSession(ctx context.Context, opts globalOptions, args []string)
 		fs := flag.NewFlagSet("session state", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		afterSeq := fs.Int("after-seq", -1, "Return live transcript_events after this seq")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -120,7 +124,7 @@ func (a *App) cmdSession(ctx context.Context, opts globalOptions, args []string)
 		fs := flag.NewFlagSet("session dtmf", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		participantID := fs.String("participant-id", "", "Optional target participant ID")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -148,7 +152,7 @@ func (a *App) cmdSession(ctx context.Context, opts globalOptions, args []string)
 		hears := fs.String("hears", "", "Comma-separated participant IDs")
 		maxSeconds := fs.Int("max-seconds", 0, "Max seconds for recorder/transcriber")
 		beep := fs.String("beep", "", "Play recording beep (true|false)")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -187,7 +191,7 @@ func (a *App) cmdSession(ctx context.Context, opts globalOptions, args []string)
 		from := fs.String("from", "", "Source participant ID")
 		to := fs.String("to", "", "Target participant ID")
 		keepListening := fs.Bool("keep-listening", false, "Stay muted as listener instead of disconnecting")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -205,7 +209,7 @@ func (a *App) cmdSession(ctx context.Context, opts globalOptions, args []string)
 		fs.SetOutput(io.Discard)
 		listener := fs.String("listener", "", "Listener participant ID")
 		hears := fs.String("hears", "", "Comma-separated participant IDs listener should hear")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -223,7 +227,7 @@ func (a *App) cmdSession(ctx context.Context, opts globalOptions, args []string)
 		fs.SetOutput(io.Discard)
 		participantID := fs.String("participant-id", "", "Remove single participant instead of ending session")
 		reason := fs.String("reason", "", "Optional termination reason")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -240,21 +244,36 @@ func (a *App) cmdSession(ctx context.Context, opts globalOptions, args []string)
 	}
 }
 
-func (a *App) cmdNumbers(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) == 0 || args[0] == "list" {
+func (a *App) cmdNumbers(ctx context.Context, opts *globalOptions, args []string) error {
+	if len(args) == 0 || args[0] == "list" || strings.HasPrefix(args[0], "-") {
+		subArgs := args
+		if len(args) > 0 && args[0] == "list" {
+			subArgs = args[1:]
+		}
+		if _, err := parseNoFlags(opts, subArgs); err != nil {
+			return err
+		}
 		return a.invokeTool(ctx, opts, "list_phone_numbers", map[string]any{})
 	}
 	switch args[0] {
 	case "online":
-		if len(args) < 2 {
+		pos, err := parseNoFlags(opts, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(pos) < 1 {
 			return errors.New("usage: dialhard numbers online <phone_number_or_id>")
 		}
-		return a.invokeTool(ctx, opts, "set_line_availability", map[string]any{"phone_number": args[1], "online": true})
+		return a.invokeTool(ctx, opts, "set_line_availability", map[string]any{"phone_number": pos[0], "online": true})
 	case "offline":
-		if len(args) < 2 {
+		pos, err := parseNoFlags(opts, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(pos) < 1 {
 			return errors.New("usage: dialhard numbers offline <phone_number_or_id>")
 		}
-		return a.invokeTool(ctx, opts, "set_line_availability", map[string]any{"phone_number": args[1], "online": false})
+		return a.invokeTool(ctx, opts, "set_line_availability", map[string]any{"phone_number": pos[0], "online": false})
 	case "search":
 		fs := flag.NewFlagSet("numbers search", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -263,7 +282,7 @@ func (a *App) cmdNumbers(ctx context.Context, opts globalOptions, args []string)
 		locality := fs.String("locality", "", "City/locality")
 		smsReq := fs.Bool("sms-required", false, "Require SMS capability")
 		limit := fs.Int("limit", 0, "Max results")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -285,7 +304,7 @@ func (a *App) cmdNumbers(ctx context.Context, opts globalOptions, args []string)
 		fs := flag.NewFlagSet("numbers release", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		confirmed := fs.Bool("confirmed", false, "Confirm scheduled release")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -301,8 +320,8 @@ func (a *App) cmdNumbers(ctx context.Context, opts globalOptions, args []string)
 	}
 }
 
-func (a *App) cmdCalls(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) == 0 || args[0] == "list" {
+func (a *App) cmdCalls(ctx context.Context, opts *globalOptions, args []string) error {
+	if len(args) == 0 || args[0] == "list" || strings.HasPrefix(args[0], "-") {
 		subArgs := args
 		if len(args) > 0 && args[0] == "list" {
 			subArgs = args[1:]
@@ -315,7 +334,7 @@ func (a *App) cmdCalls(ctx context.Context, opts globalOptions, args []string) e
 		outcome := fs.String("outcome", "", "Outcome name filter")
 		since := fs.String("since", "", "ISO-8601 start timestamp")
 		limit := fs.Int("limit", 0, "Max rows")
-		if _, err := parseFlagsInterspersed(fs, subArgs); err != nil {
+		if _, err := parseFlags(fs, opts, subArgs); err != nil {
 			return err
 		}
 		toolArgs := map[string]any{}
@@ -337,7 +356,7 @@ func (a *App) cmdCalls(ctx context.Context, opts globalOptions, args []string) e
 			"recording":  "get_call_recording",
 			"cost":       "get_call_cost_breakdown",
 		}[args[0]]
-		toolArgs, err := parseCallRefFlags(args[1:])
+		toolArgs, err := parseCallRefFlags(opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -348,7 +367,7 @@ func (a *App) cmdCalls(ctx context.Context, opts globalOptions, args []string) e
 		sessionID := fs.String("session-id", "", "Session UUID")
 		callID := fs.Int("call-id", 0, "Call ID")
 		targets := fs.String("targets", "", "Comma-separated artifact targets to delete")
-		if _, err := parseFlagsInterspersed(fs, args[1:]); err != nil {
+		if _, err := parseFlags(fs, opts, args[1:]); err != nil {
 			return err
 		}
 		toolArgs := map[string]any{}
@@ -365,8 +384,8 @@ func (a *App) cmdCalls(ctx context.Context, opts globalOptions, args []string) e
 	}
 }
 
-func (a *App) cmdVoicemails(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) == 0 || args[0] == "list" {
+func (a *App) cmdVoicemails(ctx context.Context, opts *globalOptions, args []string) error {
+	if len(args) == 0 || args[0] == "list" || strings.HasPrefix(args[0], "-") {
 		subArgs := args
 		if len(args) > 0 && args[0] == "list" {
 			subArgs = args[1:]
@@ -377,7 +396,7 @@ func (a *App) cmdVoicemails(ctx context.Context, opts globalOptions, args []stri
 		phoneNumID := fs.Int("phone-number-id", 0, "Filter by phone number ID")
 		query := fs.String("query", "", "Search transcript text")
 		limit := fs.Int("limit", 0, "Max voicemails")
-		if _, err := parseFlagsInterspersed(fs, subArgs); err != nil {
+		if _, err := parseFlags(fs, opts, subArgs); err != nil {
 			return err
 		}
 		toolArgs := map[string]any{}
@@ -397,7 +416,7 @@ func (a *App) cmdVoicemails(ctx context.Context, opts globalOptions, args []stri
 		fs := flag.NewFlagSet("voicemails read", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		markHeard := fs.Bool("mark-heard", false, "Mark voicemail as heard")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -417,8 +436,8 @@ func (a *App) cmdVoicemails(ctx context.Context, opts globalOptions, args []stri
 	return fmt.Errorf("unknown voicemails subcommand %q (expected: list, read)", args[0])
 }
 
-func (a *App) cmdCallbacks(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) == 0 || args[0] == "list" {
+func (a *App) cmdCallbacks(ctx context.Context, opts *globalOptions, args []string) error {
+	if len(args) == 0 || args[0] == "list" || strings.HasPrefix(args[0], "-") {
 		subArgs := args
 		if len(args) > 0 && args[0] == "list" {
 			subArgs = args[1:]
@@ -427,7 +446,7 @@ func (a *App) cmdCallbacks(ctx context.Context, opts globalOptions, args []strin
 		fs.SetOutput(io.Discard)
 		status := fs.String("status", "", "Status filter")
 		limit := fs.Int("limit", 0, "Max results")
-		if _, err := parseFlagsInterspersed(fs, subArgs); err != nil {
+		if _, err := parseFlags(fs, opts, subArgs); err != nil {
 			return err
 		}
 		toolArgs := map[string]any{}
@@ -438,23 +457,27 @@ func (a *App) cmdCallbacks(ctx context.Context, opts globalOptions, args []strin
 		return a.invokeTool(ctx, opts, "list_callback_requests", toolArgs)
 	}
 	if args[0] == "update" {
-		if len(args) < 3 {
+		pos, err := parseNoFlags(opts, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(pos) < 2 {
 			return errors.New("usage: dialhard callbacks update <callback_request_id> <status>")
 		}
-		id, err := strconv.Atoi(args[1])
+		id, err := strconv.Atoi(pos[0])
 		if err != nil {
 			return fmt.Errorf("callback_request_id must be an integer: %w", err)
 		}
 		return a.invokeTool(ctx, opts, "update_callback_request", map[string]any{
 			"callback_request_id": id,
-			"status":              args[2],
+			"status":              pos[1],
 		})
 	}
 	return fmt.Errorf("unknown callbacks subcommand %q (expected: list, update)", args[0])
 }
 
-func (a *App) cmdFollowups(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) == 0 || args[0] == "list" {
+func (a *App) cmdFollowups(ctx context.Context, opts *globalOptions, args []string) error {
+	if len(args) == 0 || args[0] == "list" || strings.HasPrefix(args[0], "-") {
 		subArgs := args
 		if len(args) > 0 && args[0] == "list" {
 			subArgs = args[1:]
@@ -468,7 +491,7 @@ func (a *App) cmdFollowups(ctx context.Context, opts globalOptions, args []strin
 		caller := fs.String("caller", "", "Caller phone number")
 		since := fs.String("since", "", "ISO-8601 start timestamp")
 		limit := fs.Int("limit", 0, "Max results")
-		if _, err := parseFlagsInterspersed(fs, subArgs); err != nil {
+		if _, err := parseFlags(fs, opts, subArgs); err != nil {
 			return err
 		}
 		toolArgs := map[string]any{}
@@ -484,16 +507,19 @@ func (a *App) cmdFollowups(ctx context.Context, opts globalOptions, args []strin
 		return a.invokeTool(ctx, opts, "list_follow_ups", toolArgs)
 	}
 	if args[0] == "update" {
-		if len(args) < 2 {
-			return errors.New("usage: dialhard followups update <follow_up_id> [--arg key=value ...] [--json '{...}']")
-		}
-		id, err := strconv.Atoi(args[1])
-		if err != nil {
-			return fmt.Errorf("follow_up_id must be an integer: %w", err)
-		}
-		toolArgs, err := parseToolArguments(args[2:], a.Stdin)
+		toolArgs, pos, err := parseToolArgumentsPositional(opts, args[1:], a.Stdin)
 		if err != nil {
 			return err
+		}
+		if len(pos) < 1 {
+			return errors.New("usage: dialhard followups update <follow_up_id> [--arg key=value ...] [--json '{...}']")
+		}
+		if len(pos) > 1 {
+			return fmt.Errorf("unexpected positional arguments: %s (use --arg key=value or --json '{...}')", strings.Join(pos[1:], " "))
+		}
+		id, err := strconv.Atoi(pos[0])
+		if err != nil {
+			return fmt.Errorf("follow_up_id must be an integer: %w", err)
 		}
 		toolArgs["follow_up_id"] = id
 		return a.invokeTool(ctx, opts, "update_follow_up", toolArgs)
@@ -501,8 +527,8 @@ func (a *App) cmdFollowups(ctx context.Context, opts globalOptions, args []strin
 	return fmt.Errorf("unknown followups subcommand %q (expected: list, update)", args[0])
 }
 
-func (a *App) cmdSMS(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) == 0 || args[0] == "list" {
+func (a *App) cmdSMS(ctx context.Context, opts *globalOptions, args []string) error {
+	if len(args) == 0 || args[0] == "list" || strings.HasPrefix(args[0], "-") {
 		subArgs := args
 		if len(args) > 0 && args[0] == "list" {
 			subArgs = args[1:]
@@ -510,7 +536,7 @@ func (a *App) cmdSMS(ctx context.Context, opts globalOptions, args []string) err
 		fs := flag.NewFlagSet("sms list", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		limit := fs.Int("limit", 0, "Max conversations (1-50)")
-		if _, err := parseFlagsInterspersed(fs, subArgs); err != nil {
+		if _, err := parseFlags(fs, opts, subArgs); err != nil {
 			return err
 		}
 		toolArgs := map[string]any{}
@@ -525,7 +551,7 @@ func (a *App) cmdSMS(ctx context.Context, opts globalOptions, args []string) err
 		fs.SetOutput(io.Discard)
 		limit := fs.Int("limit", 0, "Max messages (1-100)")
 		markRead := fs.Bool("mark-read", false, "Mark unread inbound messages as read")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -546,7 +572,7 @@ func (a *App) cmdSMS(ctx context.Context, opts globalOptions, args []string) err
 		fromNum := fs.String("from", "", "Optional E.164 sender number")
 		idemKey := fs.String("idempotency-key", "", "Optional 48h deduplication key")
 		dryRun := fs.Bool("dry-run", false, "Quote segments and price without sending")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -568,8 +594,8 @@ func (a *App) cmdSMS(ctx context.Context, opts globalOptions, args []string) err
 	}
 }
 
-func (a *App) cmdContacts(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) == 0 || args[0] == "search" {
+func (a *App) cmdContacts(ctx context.Context, opts *globalOptions, args []string) error {
+	if len(args) == 0 || args[0] == "search" || strings.HasPrefix(args[0], "-") {
 		subArgs := args
 		if len(args) > 0 && args[0] == "search" {
 			subArgs = args[1:]
@@ -578,7 +604,7 @@ func (a *App) cmdContacts(ctx context.Context, opts globalOptions, args []string
 		fs.SetOutput(io.Discard)
 		category := fs.String("category", "", "Category: work, family, friends, other")
 		limit := fs.Int("limit", 0, "Max results (1-100)")
-		pos, err := parseFlagsInterspersed(fs, subArgs)
+		pos, err := parseFlags(fs, opts, subArgs)
 		if err != nil {
 			return err
 		}
@@ -598,7 +624,7 @@ func (a *App) cmdContacts(ctx context.Context, opts globalOptions, args []string
 		category := fs.String("category", "", "Category: work, family, friends, other")
 		label := fs.String("label", "", "Short label")
 		notes := fs.String("notes", "", "Assistant notes")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -617,35 +643,52 @@ func (a *App) cmdContacts(ctx context.Context, opts globalOptions, args []string
 	return fmt.Errorf("unknown contacts subcommand %q (expected: search, upsert)", args[0])
 }
 
-func (a *App) cmdRouting(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdRouting(ctx context.Context, opts *globalOptions, args []string) error {
 	if len(args) == 0 {
 		a.printCommandHelp("routing")
 		return nil
 	}
 	switch args[0] {
 	case "get":
-		if len(args) < 2 {
+		pos, err := parseNoFlags(opts, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(pos) < 1 {
 			return errors.New("usage: dialhard routing get <phone_number>")
 		}
-		return a.invokeTool(ctx, opts, "get_inbound_routing", map[string]any{"phone_number": args[1]})
+		return a.invokeTool(ctx, opts, "get_inbound_routing", map[string]any{"phone_number": pos[0]})
 	case "targets":
 		fs := flag.NewFlagSet("routing targets", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		phoneNum := fs.String("phone-number", "", "Optional line filter")
-		if _, err := parseFlagsInterspersed(fs, args[1:]); err != nil {
+		if _, err := parseFlags(fs, opts, args[1:]); err != nil {
 			return err
 		}
 		toolArgs := map[string]any{}
 		setIfNonEmpty(toolArgs, "phone_number", *phoneNum)
 		return a.invokeTool(ctx, opts, "list_forward_targets", toolArgs)
 	case "agents":
+		if _, err := parseNoFlags(opts, args[1:]); err != nil {
+			return err
+		}
 		return a.invokeTool(ctx, opts, "list_agent_definitions", map[string]any{})
 	case "modules":
-		if len(args) < 3 {
+		if len(args) < 2 {
 			return errors.New("usage: dialhard routing modules <get|set> <phone_number> [flags]")
 		}
+		if args[1] == "-h" || args[1] == "--help" {
+			return flag.ErrHelp
+		}
 		if args[1] == "get" {
-			return a.invokeTool(ctx, opts, "get_session_modules", map[string]any{"phone_number": args[2]})
+			pos, err := parseNoFlags(opts, args[2:])
+			if err != nil {
+				return err
+			}
+			if len(pos) < 1 {
+				return errors.New("usage: dialhard routing modules get <phone_number>")
+			}
+			return a.invokeTool(ctx, opts, "get_session_modules", map[string]any{"phone_number": pos[0]})
 		}
 		if args[1] == "set" {
 			fs := flag.NewFlagSet("routing modules set", flag.ContinueOnError)
@@ -653,7 +696,7 @@ func (a *App) cmdRouting(ctx context.Context, opts globalOptions, args []string)
 			rec := fs.String("recording", "", "true|false")
 			trans := fs.String("transcription", "", "true|false")
 			lang := fs.String("lang", "", "Transcription language (e.g. multi)")
-			pos, err := parseFlagsInterspersed(fs, args[2:])
+			pos, err := parseFlags(fs, opts, args[2:])
 			if err != nil {
 				return err
 			}
@@ -696,24 +739,28 @@ func (a *App) cmdRouting(ctx context.Context, opts globalOptions, args []string)
 	}
 }
 
-func (a *App) cmdLifecycle(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdLifecycle(ctx context.Context, opts *globalOptions, args []string) error {
 	if len(args) == 0 {
 		a.printCommandHelp("lifecycle")
 		return nil
 	}
 	switch args[0] {
 	case "validate":
-		if len(args) < 2 {
+		pos, err := parseNoFlags(opts, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(pos) < 1 {
 			return errors.New("usage: dialhard lifecycle validate <phone_number>")
 		}
-		return a.invokeTool(ctx, opts, "validate_setup", map[string]any{"phone_number": args[1]})
+		return a.invokeTool(ctx, opts, "validate_setup", map[string]any{"phone_number": pos[0]})
 	case "simulate":
 		fs := flag.NewFlagSet("lifecycle simulate", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		fromNum := fs.String("from", "", "Simulated caller E.164")
 		at := fs.String("at", "", "Simulated ISO-8601 timestamp")
 		dtmf := fs.String("dtmf", "", "Simulated IVR digit")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -726,20 +773,28 @@ func (a *App) cmdLifecycle(ctx context.Context, opts globalOptions, args []strin
 		setIfNonEmpty(toolArgs, "dtmf_digit", *dtmf)
 		return a.invokeTool(ctx, opts, "simulate_inbound_call", toolArgs)
 	case "export":
-		if len(args) < 2 {
+		pos, err := parseNoFlags(opts, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(pos) < 1 {
 			return errors.New("usage: dialhard lifecycle export <phone_number>")
 		}
-		return a.invokeTool(ctx, opts, "export_line_config", map[string]any{"phone_number": args[1]})
+		return a.invokeTool(ctx, opts, "export_line_config", map[string]any{"phone_number": pos[0]})
 	case "versions":
-		if len(args) < 2 {
+		pos, err := parseNoFlags(opts, args[1:])
+		if err != nil {
+			return err
+		}
+		if len(pos) < 1 {
 			return errors.New("usage: dialhard lifecycle versions <phone_number>")
 		}
-		return a.invokeTool(ctx, opts, "list_configuration_versions", map[string]any{"phone_number": args[1]})
+		return a.invokeTool(ctx, opts, "list_configuration_versions", map[string]any{"phone_number": pos[0]})
 	case "rollback":
 		fs := flag.NewFlagSet("lifecycle rollback", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		dryRun := fs.Bool("dry-run", false, "Preview rollback without applying")
-		pos, err := parseFlagsInterspersed(fs, args[1:])
+		pos, err := parseFlags(fs, opts, args[1:])
 		if err != nil {
 			return err
 		}
@@ -768,7 +823,7 @@ func (a *App) cmdLifecycle(ctx context.Context, opts globalOptions, args []strin
 		fallback := fs.String("fallback", "", "Fallback disposition")
 		pauseTools := fs.Bool("pause-webhook-tools", false, "Pause webhook tools too")
 		reason := fs.String("reason", "", "Audit reason")
-		if _, err := parseFlagsInterspersed(fs, args[1:]); err != nil {
+		if _, err := parseFlags(fs, opts, args[1:]); err != nil {
 			return err
 		}
 		toolArgs := map[string]any{"confirmed": *confirmed}
@@ -787,22 +842,29 @@ func (a *App) cmdLifecycle(ctx context.Context, opts globalOptions, args []strin
 	}
 }
 
-func (a *App) cmdBriefing(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdBriefing(ctx context.Context, opts *globalOptions, args []string) error {
 	if len(args) > 0 && args[0] == "configure" {
 		args = args[1:]
 	}
 	return a.passThroughTool(ctx, opts, "configure_owner_briefing", args)
 }
 
-func (a *App) cmdAutomations(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdAutomations(ctx context.Context, opts *globalOptions, args []string) error {
 	if len(args) > 0 && args[0] == "manage" {
 		args = args[1:]
 	}
 	return a.passThroughTool(ctx, opts, "manage_post_call_automations", args)
 }
 
-func (a *App) cmdEvents(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) == 0 || args[0] == "list" {
+func (a *App) cmdEvents(ctx context.Context, opts *globalOptions, args []string) error {
+	if len(args) == 0 || args[0] == "list" || strings.HasPrefix(args[0], "-") {
+		subArgs := args
+		if len(args) > 0 && args[0] == "list" {
+			subArgs = args[1:]
+		}
+		if _, err := parseNoFlags(opts, subArgs); err != nil {
+			return err
+		}
 		c, _, err := a.buildClient(ctx, opts)
 		if err != nil {
 			return err
@@ -824,7 +886,7 @@ func (a *App) cmdEvents(ctx context.Context, opts globalOptions, args []string) 
 		secretFile := fs.String("secret-file", "", "Read Standard Webhooks whsec_... signing secret from a file")
 		phone := fs.String("phone-number", "", "Optional line filter")
 		ttlMs := fs.Int64("ttl-ms", 0, "Optional TTL in milliseconds")
-		if _, err := parseFlagsInterspersed(fs, args[1:]); err != nil {
+		if _, err := parseFlags(fs, opts, args[1:]); err != nil {
 			return err
 		}
 		if *secretArg != "" {
@@ -897,7 +959,7 @@ func (a *App) cmdEvents(ctx context.Context, opts globalOptions, args []string) 
 		name := fs.String("name", "", "Event type (if id omitted)")
 		urlVal := fs.String("url", "", "Webhook URL (if id omitted)")
 		phone := fs.String("phone-number", "", "Optional line filter")
-		if _, err := parseFlagsInterspersed(fs, args[1:]); err != nil {
+		if _, err := parseFlags(fs, opts, args[1:]); err != nil {
 			return err
 		}
 		reqBody := map[string]any{}
@@ -929,20 +991,20 @@ func (a *App) cmdEvents(ctx context.Context, opts globalOptions, args []string) 
 	}
 }
 
-func (a *App) passThroughTool(ctx context.Context, opts globalOptions, toolName string, args []string) error {
-	toolArgs, err := parseToolArguments(args, a.Stdin)
+func (a *App) passThroughTool(ctx context.Context, opts *globalOptions, toolName string, args []string) error {
+	toolArgs, err := parseToolArguments(opts, args, a.Stdin)
 	if err != nil {
 		return err
 	}
 	return a.invokeTool(ctx, opts, toolName, toolArgs)
 }
 
-func parseCallRefFlags(args []string) (map[string]any, error) {
+func parseCallRefFlags(opts *globalOptions, args []string) (map[string]any, error) {
 	fs := flag.NewFlagSet("call-ref", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sessionID := fs.String("session-id", "", "Session UUID")
 	callID := fs.Int("call-id", 0, "Call ID")
-	pos, err := parseFlagsInterspersed(fs, args)
+	pos, err := parseFlags(fs, opts, args)
 	if err != nil {
 		return nil, err
 	}

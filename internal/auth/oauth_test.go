@@ -102,6 +102,13 @@ func TestOAuthDiscoverRegisterPKCERefreshAndRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Discover: %v", err)
 	}
+
+	// Discover should accept equivalent uppercase host / explicit default port :443.
+	upperClient := NewOAuthClient("https://DIALHARD.TEST:443/")
+	upperClient.HTTPClient = oauthClient.HTTPClient
+	if _, err := upperClient.Discover(ctx); err != nil {
+		t.Fatalf("Discover with uppercase host and :443 failed: %v", err)
+	}
 	clientID, scope, err := oauthClient.registerClient(ctx, meta.RegistrationEndpoint, "http://127.0.0.1:43210/callback", "account:read sessions:write")
 	if err != nil || clientID != "cli_client_123" || scope != "account:read sessions:write" {
 		t.Fatalf("registerClient failed: id=%q scope=%q err=%v", clientID, scope, err)

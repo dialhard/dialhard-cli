@@ -9,12 +9,12 @@ import (
 	"strings"
 )
 
-func (a *App) cmdRate(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdRate(ctx context.Context, opts *globalOptions, args []string) error {
 	fs := flag.NewFlagSet("rate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	origin := fs.String("from", "US", "2-letter caller ISO country code")
 	currency := fs.String("currency", "USD", "3-letter display currency")
-	pos, err := parseFlagsInterspersed(fs, args)
+	pos, err := parseFlags(fs, opts, args)
 	if err != nil {
 		return err
 	}
@@ -49,11 +49,15 @@ func (a *App) cmdRate(ctx context.Context, opts globalOptions, args []string) er
 	return nil
 }
 
-func (a *App) cmdSupport(ctx context.Context, opts globalOptions, args []string) error {
-	if len(args) < 1 {
+func (a *App) cmdSupport(ctx context.Context, opts *globalOptions, args []string) error {
+	pos, err := parseNoFlags(opts, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 1 {
 		return errors.New("usage: dialhard support <country|ISO|+prefix>")
 	}
-	destination := strings.Join(args, " ")
+	destination := strings.Join(pos, " ")
 	c, err := a.buildPublicClient(opts)
 	if err != nil {
 		return err
@@ -82,11 +86,11 @@ func (a *App) cmdSupport(ctx context.Context, opts globalOptions, args []string)
 	return nil
 }
 
-func (a *App) cmdLink(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdLink(ctx context.Context, opts *globalOptions, args []string) error {
 	fs := flag.NewFlagSet("link", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	openNow := fs.Bool("open", false, "Open prefilled dialer URL in the default browser")
-	pos, err := parseFlagsInterspersed(fs, args)
+	pos, err := parseFlags(fs, opts, args)
 	if err != nil {
 		return err
 	}
@@ -114,11 +118,11 @@ func (a *App) cmdLink(ctx context.Context, opts globalOptions, args []string) er
 	return nil
 }
 
-func (a *App) cmdKB(ctx context.Context, opts globalOptions, args []string) error {
+func (a *App) cmdKB(ctx context.Context, opts *globalOptions, args []string) error {
 	fs := flag.NewFlagSet("kb", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	maxResults := fs.Int("max", 5, "Maximum snippets (1-10)")
-	pos, err := parseFlagsInterspersed(fs, args)
+	pos, err := parseFlags(fs, opts, args)
 	if err != nil {
 		return err
 	}
