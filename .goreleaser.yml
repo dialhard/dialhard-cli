@@ -1,0 +1,43 @@
+version: 2
+
+project_name: dialhard
+
+before:
+  hooks:
+    - go test ./...
+
+builds:
+  - id: dialhard
+    main: ./cmd/dialhard
+    binary: dialhard
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/r0busta/dialhard-cli/internal/version.Version={{.Version}}
+      - -X github.com/r0busta/dialhard-cli/internal/version.Commit={{.ShortCommit}}
+      - -X github.com/r0busta/dialhard-cli/internal/version.Date={{.Date}}
+
+archives:
+  - id: dialhard
+    format: tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"

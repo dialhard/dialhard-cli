@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.r0busta.dialhard",
+  "name": "Dialhard Dialer",
+  "version": "1.0.0",
+  "author": "Kirill Zhuchkov",
+  "license": "MIT",
+  "description": "Simple Omarchy top-bar dialer composer powered by the dialhard CLI: live E.164 calling rates, contact search, prefilled browser dialer launch, and callback calls.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Dialhard",
+    "description": "Quick dialer composer with live international calling rates and Dialhard call launch",
+    "category": "Productivity",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
