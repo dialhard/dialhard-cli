@@ -1,6 +1,6 @@
 # Maintainer: Dialhard <https://github.com/dialhard>
 pkgname=dialhard-cli
-pkgver=1.0.0
+pkgver=1.0.1
 pkgrel=1
 pkgdesc="Direct CLI for Dialhard telephony (zero MCP ceremony) and Omarchy dialer companion"
 arch=('x86_64' 'aarch64')
@@ -9,7 +9,7 @@ license=('MIT')
 makedepends=('go>=1.26')
 optdepends=('xdg-utils: open OAuth login and browser dialer links')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('3ce9ea4821643420059b102155189a4b8ea672f3125c7689bce97146a7b146ec')
+sha256sums=('8d58be87f498b80f66bb04cec635b7e7941d8901d927c7d4687b9a185d87cab3')
 
 build() {
   cd "${srcdir}/${pkgname}-${pkgver}"
