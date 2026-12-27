@@ -45,7 +45,7 @@ https://github.com/dialhard/dialhard-cli
 Productivity
 
 ### Tags
-bar, quickshell, ai
+Bar, Quickshell, AI
 
 ### Suggest a missing tag
 telephony
@@ -53,7 +53,7 @@ telephony
 ### Maintainer notes
 This repository has the Omarchy top-bar Dialer Composer plugin (`io.github.dialhard.dialer`) at the root and its companion Go CLI (`dialhard`, stdlib only) under `cmd/` and `internal/`.
 
-- The plugin runs `dialhard` via `Quickshell.Io.Process` with explicit argv arrays and `--` before user input. No shell interpolation, `curl | sh`, `sudo`/`pkexec`, package-manager calls, or secondary Quickshell instances.
+- The plugin runs `dialhard` via `Quickshell.Io.Process` with explicit argv arrays and `--` before user input. No shell interpolation, remote install scripts, elevated privilege requests, or secondary Quickshell instances.
 - All CLI strings pass through `Model.clean()` and render with `textFormat: Text.PlainText`.
 - Uses Qt 6.12-safe `import qs.Commons as Commons`, `Commons.Color.*`, `Style.*`, and `PluginBarApi` panel injection.
 - Browser Dialer mode works without authentication once `dialhard` is on `$PATH`. Signing in via OAuth 2.1 or a PAT enables Callback calls and contact search.

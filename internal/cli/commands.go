@@ -889,7 +889,13 @@ func (a *App) cmdEvents(ctx context.Context, opts *globalOptions, args []string)
 		if _, err := parseFlags(fs, opts, args[1:]); err != nil {
 			return err
 		}
-		if *secretArg != "" {
+		secretFlagSet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "secret" {
+				secretFlagSet = true
+			}
+		})
+		if secretFlagSet || *secretArg != "" {
 			return errors.New("do not pass webhook signing secrets via --secret argv; use --secret-stdin, --secret-file, DIALHARD_WEBHOOK_SECRET, or the interactive prompt")
 		}
 		if *name == "" || *urlVal == "" {

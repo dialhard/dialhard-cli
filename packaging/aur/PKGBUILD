@@ -9,7 +9,7 @@ license=('MIT')
 makedepends=('go>=1.26')
 optdepends=('xdg-utils: open OAuth login and browser dialer links')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('3ce9ea4821643420059b102155189a4b8ea672f3125c7689bce97146a7b146ec')
 
 build() {
   cd "${srcdir}/${pkgname}-${pkgver}"

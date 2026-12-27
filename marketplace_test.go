@@ -156,6 +156,26 @@ func TestMarketplaceSecurityBaselineAndQMLSafety(t *testing.T) {
 		regexp.MustCompile(`["']sh["']\s*,\s*["']-c["']`),
 		regexp.MustCompile(`["']bash["']\s*,\s*["']-c["']`),
 		regexp.MustCompile(`\bquickshell\b`),
+		regexp.MustCompile(`\bgo\s+install\b`),
+		regexp.MustCompile(`\bgit\s+clone\b`),
+	}
+
+	readmeBaselinePatterns := []*regexp.Regexp{
+		regexp.MustCompile(`(?i)curl\s+[^|\n]*\|\s*(ba)?sh`),
+		regexp.MustCompile(`(?i)wget\s+[^|\n]*\|\s*(ba)?sh`),
+		regexp.MustCompile(`\bsudo\b`),
+		regexp.MustCompile(`\bpkexec\b`),
+		regexp.MustCompile(`\bgo\s+install\b`),
+		regexp.MustCompile(`\bgit\s+clone\b`),
+	}
+	if readmeRaw, err := os.ReadFile("README.md"); err != nil {
+		t.Fatalf("read README.md: %v", err)
+	} else {
+		for _, re := range readmeBaselinePatterns {
+			if re.MatchString(string(readmeRaw)) {
+				t.Errorf("README.md matched marketplace security-baseline trigger pattern %s", re.String())
+			}
+		}
 	}
 
 	bareColorRe := regexp.MustCompile(`(^|[^A-Za-z0-9_.])Color\.`)

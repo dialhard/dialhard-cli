@@ -508,7 +508,7 @@ Panel {
                     id: cliHintText
                     anchors.fill: parent
                     anchors.margins: 7
-                    text: "Install dialhard CLI first: go install github.com/dialhard/dialhard-cli/cmd/dialhard@latest"
+                    text: "Install dialhard from github.com/dialhard/dialhard-cli/releases or dialhard.com/developers/cli"
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Commons.Color.foreground || "#e0def4"

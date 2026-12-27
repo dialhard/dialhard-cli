@@ -322,9 +322,17 @@ func TestSecurityRegressions(t *testing.T) {
 	}
 	stderr.Reset()
 
-	// 4. F-e5696dbace: events subscribe rejects --secret on argv and accepts --secret-stdin
+	// 4. F-e5696dbace: events subscribe rejects --secret on argv (including empty --secret) and accepts --secret-stdin
 	if code := app.Run(ctx, []string{"events", "subscribe", "--name", "call.ended", "--url", "https://hooks.example.com", "--secret", "whsec_leaked"}); code == 0 {
 		t.Fatal("expected --secret argv to be rejected")
+	}
+	stderr.Reset()
+	if code := app.Run(ctx, []string{"events", "subscribe", "--name", "call.ended", "--url", "https://hooks.example.com", "--secret", ""}); code == 0 {
+		t.Fatal("expected empty --secret argv to be rejected")
+	}
+	stderr.Reset()
+	if code := app.Run(ctx, []string{"events", "subscribe", "--name", "call.ended", "--url", "https://hooks.example.com", "--secret="}); code == 0 {
+		t.Fatal("expected --secret= argv to be rejected")
 	}
 	stderr.Reset()
 

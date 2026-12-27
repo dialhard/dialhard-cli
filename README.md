@@ -20,28 +20,14 @@ Licensed under the MIT License (see [LICENSE](LICENSE)).
 
 ### Install the `dialhard` CLI
 
-Download a tarball from the [latest release](https://github.com/dialhard/dialhard-cli/releases/latest) and put `dialhard` somewhere on your `$PATH`, or install from source with Go:
+Download the static Linux or macOS tarball for your architecture from the [latest release](https://github.com/dialhard/dialhard-cli/releases/latest), verify it against `checksums.txt`, and unpack `dialhard` onto your `$PATH`:
 
 ```bash
-go install github.com/dialhard/dialhard-cli/cmd/dialhard@latest
+tar -xzf dialhard_1.0.0_linux_amd64.tar.gz dialhard
+install -Dm755 dialhard "$HOME/.local/bin/dialhard"
 ```
 
-Make sure `$(go env GOPATH)/bin` (usually `~/go/bin`) is on your `$PATH`.
-
-To build from a local clone:
-
-```bash
-git clone https://github.com/dialhard/dialhard-cli.git
-cd dialhard-cli
-make install PREFIX="$HOME/.local"
-```
-
-On Arch Linux or Omarchy, you can also build a package from the included `PKGBUILD`:
-
-```bash
-cd packaging/aur
-makepkg -si
-```
+If you prefer building from source with Go 1.26+ or using the Arch Linux `packaging/aur/PKGBUILD` included in this repository, see the full install instructions at [dialhard.com/developers/cli](https://dialhard.com/developers/cli#install).
 
 ### Install the Omarchy plugin
 
@@ -193,7 +179,7 @@ dialhard events unsubscribe --id sub_123
 
 ## Security notes
 
-The Omarchy plugin runs `dialhard` through `Quickshell.Io.Process` using explicit argv arrays with `--` before untrusted arguments, so nothing passes through a shell. Strings coming back from the CLI go through `Model.clean()` and render with `textFormat: Text.PlainText`. The plugin does not touch system config, never runs `sudo`, `pkexec`, or a package manager, and never spawns a second Quickshell instance.
+The Omarchy plugin runs `dialhard` through `Quickshell.Io.Process` using explicit argv arrays with `--` before untrusted arguments, so nothing passes through a shell. Strings coming back from the CLI go through `Model.clean()` and render with `textFormat: Text.PlainText`. The plugin never modifies system configuration, never requests elevated privileges, and never spawns a second Quickshell instance.
 
 On the CLI side, stored tokens live at `~/.config/dialhard/credentials.json` with `0600` permissions, and `dialhard` binds stored tokens to the origin that minted them. Non-loopback endpoints require HTTPS, the HTTP clients refuse redirects, and `events subscribe` rejects webhook signing secrets on command-line arguments so they stay out of process listings.
 
