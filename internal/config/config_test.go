@@ -58,6 +58,18 @@ func TestStoreSaveLoadClearPermissions(t *testing.T) {
 	if err := store.Clear(); err != nil {
 		t.Fatalf("second Clear should be idempotent: %v", err)
 	}
+
+	// Oversized credentials file must be rejected.
+	big := make([]byte, maxCredentialsFileBytes+128)
+	for i := range big {
+		big[i] = ' '
+	}
+	if err := os.WriteFile(store.Path, big, 0o600); err != nil {
+		t.Fatalf("write oversized credentials: %v", err)
+	}
+	if _, err := store.Load(); err == nil {
+		t.Fatal("expected oversized credentials file to be rejected")
+	}
 }
 
 func TestCredentialsIsExpired(t *testing.T) {

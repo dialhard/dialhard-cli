@@ -508,7 +508,7 @@ Panel {
                     id: cliHintText
                     anchors.fill: parent
                     anchors.margins: 7
-                    text: "Install dialhard from github.com/dialhard/dialhard-cli/releases or dialhard.com/developers/cli"
+                    text: "dialhard CLI not found on PATH. Build it from this plugin directory with: make install"
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Commons.Color.foreground || "#e0def4"

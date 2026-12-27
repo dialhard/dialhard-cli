@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,8 +12,9 @@ import (
 )
 
 const (
-	DefaultBaseURL  = "https://dialhard.com"
-	DefaultRatesURL = "https://embed.dialhard.com"
+	DefaultBaseURL          = "https://dialhard.com"
+	DefaultRatesURL         = "https://embed.dialhard.com"
+	maxCredentialsFileBytes = 64 * 1024
 )
 
 // AuthKind indicates how stored credentials were obtained.
@@ -64,15 +66,26 @@ func DefaultStore() (*Store, error) {
 	return &Store{Path: filepath.Join(dir, "dialhard", "credentials.json")}, nil
 }
 
-// Load reads credentials from disk. Missing files return an empty Credentials struct with nil error.
+// Load reads credentials from disk without following symlinks, verifying regular file type,
+// owner-only permissions, and bounded file size. Missing files return an empty Credentials struct.
 func (s *Store) Load() (*Credentials, error) {
-	data, err := os.ReadFile(s.Path)
+	f, err := openCredentialFileNoFollow(s.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return &Credentials{}, nil
 		}
+		return nil, err
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxCredentialsFileBytes+1))
+	if err != nil {
 		return nil, fmt.Errorf("read credentials: %w", err)
 	}
+	if len(data) > maxCredentialsFileBytes {
+		return nil, fmt.Errorf("credentials file %s exceeds maximum size of %d bytes", s.Path, maxCredentialsFileBytes)
+	}
+
 	var creds Credentials
 	if err := json.Unmarshal(data, &creds); err != nil {
 		return nil, fmt.Errorf("parse credentials file %s: %w", s.Path, err)
@@ -86,6 +99,9 @@ func (s *Store) Save(creds *Credentials) error {
 		return errors.New("credentials cannot be nil")
 	}
 	dir := filepath.Dir(s.Path)
+	if err := rejectSymlinkDir(dir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
@@ -134,6 +150,9 @@ func (s *Store) Save(creds *Credentials) error {
 
 // Clear removes the stored credentials file.
 func (s *Store) Clear() error {
+	if err := rejectSymlinkDir(filepath.Dir(s.Path)); err != nil {
+		return err
+	}
 	err := os.Remove(s.Path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove credentials: %w", err)

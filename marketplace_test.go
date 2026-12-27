@@ -158,6 +158,7 @@ func TestMarketplaceSecurityBaselineAndQMLSafety(t *testing.T) {
 		regexp.MustCompile(`\bquickshell\b`),
 		regexp.MustCompile(`\bgo\s+install\b`),
 		regexp.MustCompile(`\bgit\s+clone\b`),
+		regexp.MustCompile(`/releases/latest\b`),
 	}
 
 	readmeBaselinePatterns := []*regexp.Regexp{
@@ -167,6 +168,7 @@ func TestMarketplaceSecurityBaselineAndQMLSafety(t *testing.T) {
 		regexp.MustCompile(`\bpkexec\b`),
 		regexp.MustCompile(`\bgo\s+install\b`),
 		regexp.MustCompile(`\bgit\s+clone\b`),
+		regexp.MustCompile(`/releases/latest\b`),
 	}
 	if readmeRaw, err := os.ReadFile("README.md"); err != nil {
 		t.Fatalf("read README.md: %v", err)

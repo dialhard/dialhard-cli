@@ -10,7 +10,7 @@ The root of the repo is also a Quickshell plugin for Omarchy (`BarWidget.qml`, `
 
 ## Requirements and external dependencies
 
-The `dialhard` CLI compiles with the Go 1.26+ standard library and zero third-party Go modules. You can grab a prebuilt static binary from [GitHub Releases](https://github.com/dialhard/dialhard-cli/releases) (Linux and macOS, `amd64` and `arm64`) or compile it yourself. Browser OAuth login and `--open` use `xdg-open` on Linux or `open` on macOS.
+The `dialhard` CLI compiles directly from this repository with Go 1.26+ using the standard library only (zero third-party Go modules). Browser OAuth login and `--open` use `xdg-open` on Linux or `open` on macOS.
 
 The Omarchy plugin (`io.github.dialhard.dialer`) requires Omarchy 4.5+ (`omarchy-shell` / Quickshell with `qs.Commons` and `qs.Ui`) and the `dialhard` binary on your `$PATH`. `dialhard` is an external dependency. The plugin invokes it through `Quickshell.Io.Process` with explicit argv arrays and never downloads or installs binaries on its own.
 
@@ -20,14 +20,21 @@ Licensed under the MIT License (see [LICENSE](LICENSE)).
 
 ### Install the `dialhard` CLI
 
-Download the static Linux or macOS tarball for your architecture from the [latest release](https://github.com/dialhard/dialhard-cli/releases/latest), verify it against `checksums.txt`, and unpack `dialhard` onto your `$PATH`:
+Build `dialhard` directly from this reviewed plugin repository (no network downloads or third-party Go modules required):
 
 ```bash
-tar -xzf dialhard_1.0.0_linux_amd64.tar.gz dialhard
-install -Dm755 dialhard "$HOME/.local/bin/dialhard"
+# Run from the installed plugin directory or your local checkout of this repository:
+make install PREFIX="$HOME/.local"
 ```
 
-If you prefer building from source with Go 1.26+ or using the Arch Linux `packaging/aur/PKGBUILD` included in this repository, see the full install instructions at [dialhard.com/developers/cli](https://dialhard.com/developers/cli#install).
+Make sure `$HOME/.local/bin` is on your `$PATH`.
+
+On Arch Linux or Omarchy, you can also build a local package from the SHA-256-pinned `packaging/aur/PKGBUILD` included in this repository:
+
+```bash
+cd packaging/aur
+makepkg -si
+```
 
 ### Install the Omarchy plugin
 
