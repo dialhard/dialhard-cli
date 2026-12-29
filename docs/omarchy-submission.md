@@ -17,20 +17,15 @@ On an Omarchy machine, run the native plugin validator too:
 omarchy plugin validate .
 ```
 
-## Publish the repository and release tag
+## Releases
 
-1. Create the public GitHub repository `dialhard/dialhard-cli` and push:
+The repository is public at `github.com/dialhard/dialhard-cli`. The current release is `v1.0.1` (as of 2026-12-29).
 
-```bash
-gh repo create dialhard/dialhard-cli --public --source=. --remote=origin --push
-```
+To publish a new release:
 
-2. Tag `v1.0.0` so GitHub Actions builds and uploads the Linux and macOS tarballs plus `checksums.txt`:
-
-```bash
-git tag -a v1.0.0 -m "Release v1.0.0"
-git push origin v1.0.0
-```
+1. Set the new version in `manifest.json`, `Makefile` (`VERSION`), and `internal/version/version.go`, and commit.
+2. Create an annotated `vX.Y.Z` tag on that commit, and publish the commit and the tag to GitHub. The tag runs `.github/workflows/release.yml`, which creates the GitHub Release with the Linux and macOS tarballs and `checksums.txt`.
+3. The workflow does not update the AUR package. After the tag is on GitHub, set `pkgver` and `sha256sums` (the checksum of the tag's source tarball) in `packaging/aur/PKGBUILD`, and commit.
 
 ## Submit to `omacom/omarchy-plugin-marketplace`
 
